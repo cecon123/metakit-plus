@@ -105,7 +105,7 @@ function formatMonthHeading(ms) {
 function hasRenderableAttachment(att) {
   if (!att) return false;
   if (att.category === 'xma') {
-    return Boolean(att.blobKey || att.titleText || att.subtitleText || att.actionUrl);
+    return Boolean(att.blobKey || att.previewBlobKey || att.titleText || att.subtitleText || att.actionUrl);
   }
   return true;
 }
@@ -143,18 +143,45 @@ function MessageAttachment({ att, onOpenMedia }) {
   const previewMedia = useBlobUrl(att.previewBlobKey);
 
   if (cat === 'xma') {
+    const imgUrl = mainMedia.url || previewMedia.url;
+    const imgBlob = mainMedia.blob || previewMedia.blob;
+    const imgMime = mainMedia.mimeType || previewMedia.mimeType;
     return (
       <div className="msg-xma-card">
-        {mainMedia.url && <img className="t-img" style={{ width: '100%' }} src={mainMedia.url} alt="" />}
-        <div className="msg-xma-body">
-          {att.titleText && <div className="msg-xma-title">{att.titleText}</div>}
-          {att.subtitleText && <div className="msg-file-sub">{att.subtitleText}</div>}
-          {att.actionUrl && (
-            <a className="msg-xma-url" href={att.actionUrl} target="_blank" rel="noopener noreferrer">
-              {att.actionUrl}
-            </a>
-          )}
-        </div>
+        {imgUrl && (
+          <div className="msg-media-box" style={{ border: 0, borderRadius: 0 }}>
+            <img
+              className="t-img"
+              style={{ width: '100%' }}
+              src={imgUrl}
+              alt={att.titleText || ''}
+              onClick={() => onOpenMedia(att, [att])}
+            />
+            {imgBlob && (
+              <button
+                className="fb-icon-btn sm msg-media-dl"
+                data-tip="Tải ảnh xem trước"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  downloadBlob(imgBlob, att.titleText || 'attachment', imgMime);
+                }}
+              >
+                <Download size={14} strokeWidth={2.2} />
+              </button>
+            )}
+          </div>
+        )}
+        {(att.titleText || att.subtitleText || att.actionUrl) && (
+          <div className="msg-xma-body">
+            {att.titleText && <div className="msg-xma-title">{att.titleText}</div>}
+            {att.subtitleText && <div className="msg-file-sub">{att.subtitleText}</div>}
+            {att.actionUrl && (
+              <a className="msg-xma-url" href={att.actionUrl} target="_blank" rel="noopener noreferrer">
+                {att.actionUrl}
+              </a>
+            )}
+          </div>
+        )}
       </div>
     );
   }
@@ -489,7 +516,9 @@ export function VaultApp() {
     let startIdx = 0;
 
     for (const att of sourceList) {
-      if (!att || (att.category !== 'image' && att.category !== 'gif' && att.category !== 'video')) continue;
+      if (!att) continue;
+      const allowXma = Boolean(customList) && att.category === 'xma';
+      if (!allowXma && att.category !== 'image' && att.category !== 'gif' && att.category !== 'video') continue;
       const fullKey = att.blobKey || att.previewBlobKey;
       if (!fullKey) continue;
       const rec = await getMediaBlob(fullKey);
@@ -763,7 +792,7 @@ export function VaultApp() {
                     <div className="thread-name">{t.name}</div>
                     <div className="thread-sub">
                       <span className={`thread-snippet ${t.lastMessageUnsent ? 'unsent-snip' : ''}`}>
-                        {`${prefix}${t.lastMessagePreview || `${t.count} tin đã lưu`}`}
+                        {t.lastMessagePreview ? `${prefix}${t.lastMessagePreview}` : `${t.count} tin đã lưu`}
                       </span>
                       <span className="thread-dot-sep">·</span>
                       <span className="thread-time">{formatRelativeTime(t.latestMs)}</span>
@@ -1015,6 +1044,10 @@ export function VaultApp() {
                             <div className="msg-bubble empty-unsent">
                               Tin nhắn đã thu hồi trước khi cài extension
                             </div>
+                          ) : !visibleAtts.length ? (
+                            <div className="msg-bubble empty-unsent">
+                              Đã gửi một tệp đính kèm
+                            </div>
                           ) : null}
 
                           {visibleAtts.length > 0 && (
@@ -1023,7 +1056,7 @@ export function VaultApp() {
                                 <MessageAttachment
                                   key={att.id || `${att.messageId}_${att.attachmentFbid}`}
                                   att={att}
-                                  onOpenMedia={(clicked) => openGalleryForAttachment(clicked)}
+                                  onOpenMedia={(clicked, list) => openGalleryForAttachment(clicked, list)}
                                 />
                               ))}
                             </div>

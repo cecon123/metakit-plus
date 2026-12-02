@@ -1,50 +1,53 @@
-# Metakit+
+<div align="center">
+  <img src="src/icons/icon128.png" width="84" height="84" alt="Metakit+ icon" />
+  <h1>Metakit+</h1>
+  <p>Tiện ích mở rộng trình duyệt cho <strong>Facebook</strong>, <strong>Messenger</strong> và <strong>Instagram</strong> — khôi phục tin nhắn đã thu hồi, lưu trữ hội thoại và tải media chất lượng gốc.</p>
 
-Chrome Extension (Manifest V3) dành cho **Facebook, Messenger & Instagram** — khôi phục tin nhắn/media đã thu hồi (Cloud + E2EE + Instagram Direct) và tải ảnh, video HD, story, voice chuẩn định dạng gốc.
+  <p>
+    <a href="https://github.com/cecon123/metakit-plus/releases/latest">
+      <img src="https://img.shields.io/github/v/release/cecon123/metakit-plus?style=flat-square&color=0866FF&label=Release" alt="Latest Release" />
+    </a>
+    <img src="https://img.shields.io/badge/Chrome-Manifest%20V3-24292F?style=flat-square" alt="Chrome Manifest V3" />
+    <img src="https://img.shields.io/badge/Privacy-100%25%20Local-16A34A?style=flat-square" alt="100% Local" />
+  </p>
 
-Built with **React 19 + Vite + `lucide-react` (Bun)**.
-
----
-
-## Tải xuống & Cài đặt (Khuyên dùng)
-
-Bạn không cần cài Node/Bun hay tự build — chỉ cần tải bản dựng sẵn mới nhất từ **GitHub Releases**:
-
-👉 **[Tải bản Release mới nhất (Metakit+)](https://github.com/cecon123/metakit-plus/releases/latest)**
-
-### Các bước cài đặt vào Chrome / Edge / Brave / Cốc Cốc
-
-1. Truy cập [trang Releases mới nhất](https://github.com/cecon123/metakit-plus/releases/latest) và tải file **`metakit-plus-v*.zip`** ở mục **Assets**.
-2. **Giải nén** file `.zip` ra một thư mục cố định trên máy (ví dụ: `~/Extensions/metakit-plus` hoặc `C:\Extensions\metakit-plus`) — không xóa thư mục này sau khi cài.
-3. Mở trình duyệt và vào **`chrome://extensions/`** (Edge: `edge://extensions/`, Brave: `brave://extensions/`).
-4. Bật công tắc **Developer mode (Chế độ dành cho nhà phát triển)** ở góc trên bên phải.
-5. Bấm **Load unpacked (Tải tiện ích đã giải nén)** và chọn thư mục vừa giải nén (bên trong có file `manifest.json`).
-6. Bấm **F5** tải lại các tab **Facebook**, **Messenger** hoặc **Instagram** đang mở để bắt đầu sử dụng.
-
----
-
-## Tính năng chính
-
-- **Khôi phục tin nhắn & media đã thu hồi (Facebook Cloud, E2EE & Instagram Direct)**
-  - Bắt tin nhắn real-time trực tiếp từ Meta Lightspeed `ReStore` (Facebook/Messenger) và Instagram Relay Store (`SlideMessage`).
-  - Hỗ trợ đầy đủ chữ, lịch sử chỉnh sửa, ảnh, GIF, nhãn dán, video, tin nhắn thoại, tệp đính kèm và link xem trước (XMA).
-  - Hiển thị nội dung gốc **ngay trong bong bóng thu hồi** (in-place), tự động cân chỉnh độ tương phản màu theo theme chat.
-  - Tự động tải thêm lịch sử tin nhắn cũ không làm giật thanh cuộn.
-- **Popup & Kho lưu trữ toàn màn hình (Vault)**
-  - Giao diện Vault 3 cột mô phỏng 1:1 `facebook.com/messages/t`: danh sách `Đoạn chat`, khung chat nhóm bong bóng chuẩn Messenger, panel phải dạng drill-down gom media theo tháng (`Tháng 12`, `Tháng 11`...) và Lightbox toàn màn hình nền blur ambient + dải filmstrip.
-  - Popup tối giản kèm tìm nhanh, đường dẫn gốc (`/messages/t/...`, `/messages/e2ee/t/...`, `/direct/t/...`) và nút mở thẳng cuộc trò chuyện.
-  - Hỗ trợ giao diện Sáng / Tối / Theo hệ thống.
-- **Bộ tải Media đồng bộ UX/UI Facebook & Instagram**
-  - **Story (Facebook & Instagram)**: tải ảnh gốc & video HD có tiếng từ nút ngay thanh điều khiển trên cùng (`🔇 ⏸ •••`).
-  - **Tin nhắn thoại Messenger (cả Cloud & E2EE)**: thêm mục **`Tải xuống âm thanh`** chuẩn menu gốc trong `⋮`, tự giải mã E2EE và nhận diện đúng định dạng `.m4a`, `.ogg`, `.mp3`.
-  - **Bài viết, Bình luận, Photo Viewer & Reels**: nút kính mờ cố định góc (tự động né nút gốc như loa `🔊` của Reels, ẩn ngay khi cuộn), nút riêng trong thanh công cụ Photo Viewer Facebook.
-  - Tự động đặt tên file dễ đọc theo tác giả & thời gian (`ig_story_username_YYYYMMDD-HHmmss.mp4`, `fb_photo_Author_YYYYMMDD-HHmmss.jpg`).
+  <p>
+    <a href="https://github.com/cecon123/metakit-plus/releases/latest"><strong>Tải bản mới nhất</strong></a>
+    &nbsp;·&nbsp;
+    <a href="#cài-đặt">Hướng dẫn cài đặt</a>
+    &nbsp;·&nbsp;
+    <a href="#phát-triển">Tự build</a>
+  </p>
+</div>
 
 ---
 
-## Tự build từ mã nguồn (Dành cho Developer)
+## Tính năng
 
-Yêu cầu [Bun](https://bun.sh/) (`>= 1.1`):
+| Hạng mục | Chi tiết |
+| --- | --- |
+| **Khôi phục tin nhắn thu hồi** | Hiển thị nội dung gốc ngay tại vị trí tin nhắn bị thu hồi trên Messenger (kể cả đoạn chat mã hóa đầu cuối) và Instagram Direct — hỗ trợ văn bản, lịch sử chỉnh sửa, ảnh, video, GIF, nhãn dán, tin nhắn thoại và tệp đính kèm. |
+| **Kho lưu trữ (Vault)** | Quản lý toàn bộ lịch sử tin nhắn, tin đã thu hồi, ảnh/video, tệp và liên kết trong giao diện riêng theo từng cuộc trò chuyện; hỗ trợ tìm kiếm nhanh, xem ảnh toàn màn hình và xuất JSON. |
+| **Tải Story & Reels** | Tải ảnh gốc và video HD có tiếng trực tiếp trên Story và Reels của Facebook & Instagram. |
+| **Tải tin nhắn thoại** | Thêm tùy chọn tải âm thanh chuẩn định dạng gốc (`.m4a`, `.ogg`, `.mp3`) trực tiếp trong menu tin nhắn thoại Messenger. |
+| **Tải ảnh & video bài viết** | Nút tải gọn nhẹ ở góc khung media trên bảng tin, bình luận và trình xem ảnh; tự động đặt tên tệp rõ ràng theo người đăng và thời gian. |
+
+---
+
+## Cài đặt
+
+Tương thích với **Chrome**, **Edge**, **Brave**, **Cốc Cốc** và các trình duyệt nhân Chromium.
+
+1. Tải tệp **`metakit-plus-v*.zip`** mới nhất tại trang [**GitHub Releases**](https://github.com/cecon123/metakit-plus/releases/latest) và giải nén ra một thư mục cố định trên máy.
+2. Mở **`chrome://extensions/`** và bật **Developer mode** *(Chế độ dành cho nhà phát triển)* ở góc trên bên phải.
+3. Chọn **Load unpacked** *(Tải tiện ích đã giải nén)* → trỏ tới thư mục vừa giải nén (chứa `manifest.json`).
+4. Tải lại (`F5`) các tab Facebook, Messenger hoặc Instagram đang mở.
+
+---
+
+## Phát triển
+
+Yêu cầu [Bun](https://bun.sh/) `>= 1.1`:
 
 ```bash
 git clone https://github.com/cecon123/metakit-plus.git
@@ -53,20 +56,13 @@ bun install
 bun run build
 ```
 
-Sau khi build xong, vào `chrome://extensions/` → bật **Developer mode** → **Load unpacked** → chọn thư mục **`dist/`**.
+Sau khi build, nạp thư mục **`dist/`** trong `chrome://extensions/`.
 
-- Chế độ watch khi phát triển: `bun run dev`
-- Chạy kiểm thử tự động: `bun run test`
-
----
-
-## Quy trình Release tự động (GitHub Actions)
-
-Mỗi khi push tag dạng `v*` (ví dụ `v2.1.0`) hoặc chạy thủ công từ tab **Actions → Release Metakit+**:
-- Workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) tự động cài dependencies bằng Bun, chạy `bun run build` và `bun run test`, nén thư mục `dist/` thành `metakit-plus-<tag>.zip` kèm `SHA256SUMS.txt` và đăng bản phát hành lên mục **Releases**.
+- Phát triển với chế độ tự build lại: `bun run dev`
+- Chạy kiểm tra: `bun run test`
 
 ---
 
 ## Quyền riêng tư
 
-Toàn bộ tin nhắn và media thu thập được lưu **100% cục bộ** trong IndexedDB trên trình duyệt của bạn. Extension không gửi bất kỳ dữ liệu nào lên máy chủ bên thứ ba.
+Mọi dữ liệu tin nhắn và tệp phương tiện đều được lưu cục bộ trên trình duyệt của bạn (`IndexedDB`). **Metakit+** không thu thập thông tin cá nhân và không gửi dữ liệu ra bất kỳ máy chủ bên thứ ba nào.

@@ -801,6 +801,8 @@ export async function queryMessages({
         cur.lastMessagePreview = catLabels[mAtts[0].category] || 'Đã gửi tệp đính kèm';
       } else if (m.isUnsent) {
         cur.lastMessagePreview = 'Đã thu hồi một tin nhắn';
+      } else {
+        cur.lastMessagePreview = 'Đã gửi một tệp đính kèm';
       }
     } else if (activityTs > cur.latestMs) {
       cur.latestMs = activityTs;

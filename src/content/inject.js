@@ -741,91 +741,349 @@
         });
       }
 
+      // Helper: bounded Relay-graph walker for Instagram SlideMessage content
+      // Extracts direct media attachments, shared Reels/Posts/Stories (XMA), & admin/call notices.
+      const IG_SKIP_KEYS = new Set([
+        'sender',
+        'user',
+        'users',
+        'author',
+        'actor',
+        'replied_to_message',
+        'reply_to_message',
+        'reactions',
+        'thread',
+        'edit_history',
+        'slide_edit_history',
+        'read_receipts',
+        'seen_by',
+        'profile_pic',
+        'profile_pic_url',
+        'profile_picture',
+        'avatar',
+        'favicon',
+        'header_icon',
+        'header_icon_url',
+        'icon',
+      ]);
+
+      function isIgAvatarUrl(u) {
+        return typeof u === 'string' && (/\/t51\.2885-19\//i.test(u) || /\/s(?:50|64|100|150)x(?:50|64|100|150)\//i.test(u));
+      }
+
+      function isHttpUrl(u) {
+        return typeof u === 'string' && /^https?:\/\//i.test(u);
+      }
+
+      function pickBestCandidateUrl(arr) {
+        if (!Array.isArray(arr)) return '';
+        let best = '';
+        let bestArea = -1;
+        for (const item of arr) {
+          const obj = item && item.__ref ? src.get(item.__ref) : item;
+          if (!obj) continue;
+          const u = obj.url || obj.uri || '';
+          if (!isHttpUrl(u) || isIgAvatarUrl(u)) continue;
+          const area = (Number(obj.width) || 0) * (Number(obj.height) || 0);
+          if (area > bestArea) {
+            bestArea = area;
+            best = u;
+          }
+        }
+        return best;
+      }
+
+      function walkSlideContent(rootNode) {
+        const out = {
+          typenames: [],
+          mediaItems: [],
+          images: [],
+          videos: [],
+          audios: [],
+          actionUrls: [],
+          titles: [],
+          subtitles: [],
+          adminTexts: [],
+          filenames: [],
+          shortcodes: [],
+        };
+        if (!rootNode || typeof rootNode !== 'object') return out;
+
+        const seen = new Set();
+        const stack = [{ node: rootNode, depth: 0 }];
+        let visited = 0;
+
+        while (stack.length && visited < 70) {
+          const { node, depth } = stack.pop();
+          if (!node || typeof node !== 'object' || seen.has(node)) continue;
+          seen.add(node);
+          visited++;
+
+          const tn = typeof node.__typename === 'string' ? node.__typename : '';
+          if (tn) out.typenames.push(tn);
+
+          // Collect explicit attachment objects (direct photo/video/audio/file/sticker)
+          const directPlayable =
+            (isHttpUrl(node.attachment_cdn_url) && node.attachment_cdn_url) ||
+            (isHttpUrl(node.playable_url) && node.playable_url) ||
+            (isHttpUrl(node.video_url) && node.video_url) ||
+            (isHttpUrl(node.audio_url) && node.audio_url) ||
+            '';
+          const directPreview =
+            (isHttpUrl(node.preview_cdn_url) && node.preview_cdn_url) ||
+            (isHttpUrl(node.preview_cdn_fallback_url) && node.preview_cdn_fallback_url) ||
+            (isHttpUrl(node.preview_url) && node.preview_url) ||
+            '';
+          if (directPlayable || directPreview || node.attachment_fbid) {
+            out.mediaItems.push({
+              fbid: String(node.attachment_fbid || node.id || ''),
+              attachmentType: Number(node.attachment_type) || 0,
+              typename: tn,
+              playableUrl: directPlayable,
+              playableUrlFallback: isHttpUrl(node.attachment_cdn_fallback_url)
+                ? node.attachment_cdn_fallback_url
+                : isHttpUrl(node.playable_url_fallback)
+                  ? node.playable_url_fallback
+                  : '',
+              previewUrl: directPreview,
+              previewUrlFallback: isHttpUrl(node.preview_cdn_fallback_url) ? node.preview_cdn_fallback_url : '',
+              filename: typeof node.filename === 'string' ? node.filename : '',
+              mimeType: typeof node.mime_type === 'string' ? node.mime_type : '',
+              filesize: Number(node.filesize) || 0,
+              width: Number(node.preview_width || node.width) || 0,
+              height: Number(node.preview_height || node.height) || 0,
+              playableDurationMs: Number(node.playable_duration_ms || node.duration_ms) || 0,
+            });
+          }
+
+          // Collect XDTMediaDict-style candidates
+          const imgVers = node.image_versions2?.__ref ? src.get(node.image_versions2.__ref) : node.image_versions2;
+          if (imgVers?.candidates) {
+            const cands = imgVers.candidates.__refs ? imgVers.candidates.__refs.map((r) => src.get(r)) : imgVers.candidates;
+            const u = pickBestCandidateUrl(cands);
+            if (u) out.images.push(u);
+          }
+          if (node.video_versions) {
+            const vCands = node.video_versions.__refs ? node.video_versions.__refs.map((r) => src.get(r)) : node.video_versions;
+            const u = pickBestCandidateUrl(vCands);
+            if (u) out.videos.push(u);
+          }
+
+          // Collect action/target URLs & shortcodes
+          for (const k of ['target_url', 'action_url', 'cta_url', 'web_url', 'permalink', 'canonical_url', 'link_url', 'destination_url']) {
+            if (isHttpUrl(node[k]) && !out.actionUrls.includes(node[k])) {
+              out.actionUrls.push(node[k]);
+            }
+          }
+          for (const k of ['code', 'shortcode']) {
+            if (typeof node[k] === 'string' && /^[A-Za-z0-9_-]{6,20}$/.test(node[k]) && !out.shortcodes.includes(node[k])) {
+              out.shortcodes.push(node[k]);
+            }
+          }
+
+          // Collect titles, subtitles, filenames, admin texts
+          for (const k of ['title_text', 'header_title_text', 'header_title', 'title', 'headline', 'owner_username', 'creator_username', 'media_owner_username']) {
+            if (typeof node[k] === 'string' && node[k].trim() && !out.titles.includes(node[k].trim())) {
+              out.titles.push(node[k].trim());
+            }
+          }
+          for (const k of ['subtitle_text', 'header_subtitle_text', 'subtitle', 'body_text', 'caption_text', 'preview_extra_text', 'description']) {
+            if (typeof node[k] === 'string' && node[k].trim() && !out.subtitles.includes(node[k].trim())) {
+              out.subtitles.push(node[k].trim());
+            }
+          }
+          for (const k of ['filename', 'file_name', 'document_name']) {
+            if (typeof node[k] === 'string' && node[k].trim() && !out.filenames.includes(node[k].trim())) {
+              out.filenames.push(node[k].trim());
+            }
+          }
+          for (const k of ['admin_text', 'action_log_text', 'placeholder_text']) {
+            if (typeof node[k] === 'string' && node[k].trim() && !out.adminTexts.includes(node[k].trim())) {
+              out.adminTexts.push(node[k].trim());
+            }
+          }
+          if (/Admin|ActionLog|Call|System/i.test(tn) && typeof node.text === 'string' && node.text.trim()) {
+            out.adminTexts.push(node.text.trim());
+          }
+
+          // Collect generic uri / url on image/preview/media leaf records (never profile avatars)
+          for (const k of ['preview_cdn_url', 'preview_url', 'image_url', 'media_url', 'uri', 'url']) {
+            const val = node[k];
+            if (!isHttpUrl(val) || isIgAvatarUrl(val)) continue;
+            if (/^https?:\/\/(www\.)?instagram\.com\/(p|reel|reels|stories|tv)\//i.test(val)) {
+              if (!out.actionUrls.includes(val)) out.actionUrls.push(val);
+            } else if (/\.mp4(\?|$)|\/t50\.|video/i.test(val) || /Video|Clip/i.test(tn)) {
+              if (!out.videos.includes(val)) out.videos.push(val);
+            } else if (/\.(m4a|mp3|ogg|aac|wav|opus)(\?|$)|audio/i.test(val) || /Audio|Voice/i.test(tn)) {
+              if (!out.audios.includes(val)) out.audios.push(val);
+            } else if (/fbcdn\.net|cdninstagram\.com|scontent|fbsbx\.com/i.test(val)) {
+              if (!out.images.includes(val)) out.images.push(val);
+            }
+          }
+
+          if (depth >= 5) continue;
+
+          // Traverse child refs
+          for (const key of Object.keys(node)) {
+            if (key.startsWith('__') || IG_SKIP_KEYS.has(key)) continue;
+            if (/profile_pic|avatar|favicon|icon/i.test(key)) continue;
+            const v = node[key];
+            if (!v || typeof v !== 'object') continue;
+            if (typeof v.__ref === 'string') {
+              const target = src.get(v.__ref);
+              if (target) stack.push({ node: target, depth: depth + 1 });
+            } else if (Array.isArray(v.__refs)) {
+              for (const r of v.__refs.slice(0, 12)) {
+                const target = src.get(r);
+                if (target) stack.push({ node: target, depth: depth + 1 });
+              }
+            } else if (Array.isArray(v)) {
+              for (const el of v.slice(0, 12)) {
+                if (el && typeof el === 'object') {
+                  const target = el.__ref ? src.get(el.__ref) : el;
+                  if (target) stack.push({ node: target, depth: depth + 1 });
+                }
+              }
+            } else {
+              stack.push({ node: v, depth: depth + 1 });
+            }
+          }
+        }
+        return out;
+      }
+
       // Pass 3: Messages & Attachments (SlideMessage)
       const aliveNow = new Set();
       const aliveThreadKeys = new Set();
       for (const id of ids) {
-        const rec = src.get(id);
-        if (!rec || rec.__typename !== 'SlideMessage') continue;
-        const mid = String(rec.message_id || rec.id || '');
-        if (!mid) continue;
-        aliveNow.add(mid);
+        try {
+          const rec = src.get(id);
+          if (!rec || rec.__typename !== 'SlideMessage') continue;
+          const mid = String(rec.message_id || rec.id || '');
+          if (!mid) continue;
+          aliveNow.add(mid);
 
-        const rawThread = String(rec.thread_fbid || '');
-        const threadKey = igThreadFbidToKey.get(rawThread) || rawThread;
-        if (threadKey) aliveThreadKeys.add(threadKey);
-        const senderId = String(rec.sender_fbid || '');
-        const tsMs = Number(rec.timestamp_ms || rec.client__timestamp_ms) || Date.now();
-        const isUnsent = Boolean(rec.tombstone_reason);
+          const rawThread = String(rec.thread_fbid || '');
+          const threadKey = igThreadFbidToKey.get(rawThread) || rawThread;
+          if (threadKey) aliveThreadKeys.add(threadKey);
+          const senderId = String(rec.sender_fbid || '');
+          const tsMs = Number(rec.timestamp_ms || rec.client__timestamp_ms) || Date.now();
+          const isUnsent = Boolean(rec.tombstone_reason);
 
-        const content = getRef(rec.content);
-        let text = typeof rec.text_body === 'string' && rec.text_body ? rec.text_body : null;
-        if (!text && content && typeof content.text_body === 'string' && content.text_body) {
-          text = content.text_body;
-        }
+          const content = getRef(rec.content);
+          const cType = content?.__typename || '';
+          const extracted = content ? walkSlideContent(content) : null;
 
-        const isOutgoing = Boolean(selfUserId && senderId && senderId === selfUserId);
-        igKnownMsgs.set(mid, { threadKey, senderId, timestampMs: tsMs, isOutgoing });
-
-        pending.messages.set(mid, {
-          messageId: mid,
-          threadKey,
-          senderId,
-          timestampMs: tsMs,
-          text,
-          isUnsent,
-          unsentTimestampMs: isUnsent ? Date.now() : 0,
-          offlineThreadingId: String(rec.offline_threading_id || ''),
-          editCount: Array.isArray(rec.slide_edit_history?.__refs) ? rec.slide_edit_history.__refs.length : 0,
-          transportKey: 'FBBroker',
-          platform: 'instagram',
-          isOutgoing,
-          stickerId: '',
-        });
-
-        // Extract attachments from SlideMessage content
-        if (content) {
-          const cType = content.__typename || '';
-          const attRefs = content.attachments?.__refs || (content.attachment?.__ref ? [content.attachment.__ref] : []);
-          for (const aRef of attRefs) {
-            const a = src.get(aRef);
-            if (!a) continue;
-            const fbid = String(a.attachment_fbid || a.id || `${mid}_att`);
-            const url = a.attachment_cdn_url || a.playable_url || a.preview_cdn_url || '';
-            const previewUrl = a.preview_cdn_url || a.preview_cdn_fallback_url || '';
-            if (!url && !previewUrl) continue;
-            const aType = Number(a.attachment_type) || (/Video/i.test(cType) ? 4 : /Audio|Voice/i.test(cType) ? 5 : /Animated/i.test(cType) ? 3 : /Sticker/i.test(cType) ? 1 : 2);
-            const category = classifyAttachmentType(aType, '');
-            pending.attachments.set(`${mid}::${fbid}`, {
-              messageId: mid,
-              threadKey,
-              attachmentFbid: fbid,
-              attachmentType: aType,
-              category,
-              filename: a.filename || '',
-              mimeType: '',
-              filesize: Number(a.filesize) || 0,
-              width: Number(a.preview_width) || 0,
-              height: Number(a.preview_height) || 0,
-              playableDurationMs: Number(a.playable_duration_ms) || 0,
-              previewUrl,
-              previewUrlFallback: a.preview_cdn_fallback_url || '',
-              playableUrl: url,
-              playableUrlFallback: a.attachment_cdn_fallback_url || '',
-              dashManifest: '',
-              titleText: '',
-              subtitleText: '',
-              actionUrl: '',
-            });
+          let text = typeof rec.text_body === 'string' && rec.text_body ? rec.text_body : null;
+          if (!text && content && typeof content.text_body === 'string' && content.text_body) {
+            text = content.text_body;
+          }
+          let isAdminMessage = false;
+          if (!text && extracted?.adminTexts?.length) {
+            text = extracted.adminTexts[0];
+            isAdminMessage = true;
+          } else if (!text && typeof rec.admin_text === 'string' && rec.admin_text.trim()) {
+            text = rec.admin_text.trim();
+            isAdminMessage = true;
           }
 
-          if (/XMA/i.test(cType)) {
-            const xmaUrl = content.target_url || content.action_url || '';
-            const title = content.title_text || content.header_title_text || '';
-            const sub = content.subtitle_text || '';
-            const prevImg = getRef(content.preview_image) || getRef(content.preview);
-            const prevUrl = prevImg?.url || prevImg?.preview_cdn_url || '';
-            if (xmaUrl || title || prevUrl) {
+          const isOutgoing = Boolean(selfUserId && senderId && senderId === selfUserId);
+          igKnownMsgs.set(mid, { threadKey, senderId, timestampMs: tsMs, isOutgoing });
+
+          pending.messages.set(mid, {
+            messageId: mid,
+            threadKey,
+            senderId,
+            timestampMs: tsMs,
+            text,
+            isAdminMessage,
+            isUnsent,
+            unsentTimestampMs: isUnsent ? Date.now() : 0,
+            offlineThreadingId: String(rec.offline_threading_id || ''),
+            editCount: Array.isArray(rec.slide_edit_history?.__refs) ? rec.slide_edit_history.__refs.length : 0,
+            transportKey: 'FBBroker',
+            platform: 'instagram',
+            isOutgoing,
+            stickerId: '',
+          });
+
+          if (!extracted || isAdminMessage) continue;
+
+          const allTypesStr = [cType, ...extracted.typenames].join(' ');
+          const isXmaLike = /XMA|Share|Clip|Reel|Story|Link|HScroll/i.test(allTypesStr);
+          let emittedCount = 0;
+
+          // 1. Direct media attachments (photos, videos, voice, stickers, GIFs, files)
+          if (extracted.mediaItems.length && !isXmaLike) {
+            let idx = 0;
+            for (const item of extracted.mediaItems) {
+              const playable = item.playableUrl || item.previewUrl || '';
+              const preview = item.previewUrl || item.previewUrlFallback || '';
+              if (!playable && !preview) continue;
+              const hintStr = `${item.typename} ${allTypesStr}`;
+              const aType =
+                item.attachmentType ||
+                (/Audio|Voice/i.test(hintStr)
+                  ? 5
+                  : /Video/i.test(hintStr)
+                    ? 4
+                    : /Animated|Gif/i.test(hintStr)
+                      ? 3
+                      : /Sticker/i.test(hintStr)
+                        ? 1
+                        : /File|Document/i.test(hintStr)
+                          ? 6
+                          : 2);
+              const category = classifyAttachment(aType, item.mimeType, item.filename);
+              const fbid = item.fbid || `${mid}_att_${idx++}`;
+              pending.attachments.set(`${mid}::${fbid}`, {
+                messageId: mid,
+                threadKey,
+                attachmentFbid: fbid,
+                attachmentType: aType,
+                category,
+                filename: item.filename || '',
+                mimeType: item.mimeType || '',
+                filesize: item.filesize || 0,
+                width: item.width || 0,
+                height: item.height || 0,
+                playableDurationMs: item.playableDurationMs || 0,
+                previewUrl: preview,
+                previewUrlFallback: item.previewUrlFallback || '',
+                playableUrl: playable,
+                playableUrlFallback: item.playableUrlFallback || '',
+                dashManifest: '',
+                titleText: '',
+                subtitleText: '',
+                actionUrl: '',
+              });
+              emittedCount++;
+            }
+          }
+
+          // 2. XMA / Shared Reels / Posts / Stories / Links
+          if (emittedCount === 0 && (isXmaLike || extracted.actionUrls.length || extracted.shortcodes.length)) {
+            const prevUrl =
+              extracted.images[0] ||
+              extracted.mediaItems.find((m) => m.previewUrl)?.previewUrl ||
+              extracted.mediaItems.find((m) => m.playableUrl && !/\.mp4/i.test(m.playableUrl))?.playableUrl ||
+              '';
+            const videoUrl =
+              extracted.videos[0] ||
+              extracted.mediaItems.find((m) => /\.mp4/i.test(m.playableUrl))?.playableUrl ||
+              '';
+            const actionUrl =
+              extracted.actionUrls[0] ||
+              (extracted.shortcodes[0] ? `https://www.instagram.com/reel/${extracted.shortcodes[0]}/` : '');
+            const title =
+              extracted.titles[0] ||
+              (/Reel|Clip/i.test(allTypesStr)
+                ? 'Reel Instagram được chia sẻ'
+                : /Story/i.test(allTypesStr)
+                  ? 'Story Instagram được chia sẻ'
+                  : 'Bài viết / liên kết được chia sẻ');
+            const sub = extracted.subtitles[0] || '';
+            if (prevUrl || videoUrl || actionUrl || title) {
               const fbid = `xma_${mid}`;
               pending.attachments.set(`${mid}::${fbid}`, {
                 messageId: mid,
@@ -841,16 +1099,89 @@
                 playableDurationMs: 0,
                 previewUrl: prevUrl,
                 previewUrlFallback: '',
-                playableUrl: '',
+                playableUrl: videoUrl,
                 playableUrlFallback: '',
                 dashManifest: '',
                 titleText: title,
                 subtitleText: sub,
-                actionUrl: xmaUrl,
+                actionUrl,
               });
+              emittedCount++;
             }
           }
-        }
+
+          // 3. Fallback direct media extracted from nested Relay nodes (e.g. SlidePhotoContent / SlideVoiceContent)
+          if (emittedCount === 0 && (extracted.videos.length || extracted.audios.length || extracted.images.length)) {
+            const isAudio = extracted.audios.length > 0 || /Audio|Voice/i.test(allTypesStr);
+            const isVideo = !isAudio && (extracted.videos.length > 0 || /Video/i.test(allTypesStr));
+            const aType = isAudio ? 5 : isVideo ? 4 : /Animated|Gif/i.test(allTypesStr) ? 3 : /Sticker/i.test(allTypesStr) ? 1 : 2;
+            const category = classifyAttachment(aType, '', extracted.filenames[0] || '');
+            const playable = isAudio ? extracted.audios[0] || '' : isVideo ? extracted.videos[0] || '' : extracted.images[0] || '';
+            const preview = extracted.images[0] || '';
+            if (playable || preview) {
+              const fbid = `ig_${mid}`;
+              pending.attachments.set(`${mid}::${fbid}`, {
+                messageId: mid,
+                threadKey,
+                attachmentFbid: fbid,
+                attachmentType: aType,
+                category,
+                filename: extracted.filenames[0] || '',
+                mimeType: '',
+                filesize: 0,
+                width: 0,
+                height: 0,
+                playableDurationMs: 0,
+                previewUrl: preview,
+                previewUrlFallback: '',
+                playableUrl: playable || preview,
+                playableUrlFallback: '',
+                dashManifest: '',
+                titleText: '',
+                subtitleText: '',
+                actionUrl: '',
+              });
+              emittedCount++;
+            }
+          }
+
+          // 4. Last-resort non-text content stub so attachments never render as blank ghost bubbles
+          if (emittedCount === 0 && !text && !isUnsent && cType && !/Text|Tombstone/i.test(cType)) {
+            const label = /Audio|Voice/i.test(allTypesStr)
+              ? 'Tin nhắn thoại'
+              : /Video|Reel|Clip/i.test(allTypesStr)
+                ? 'Video / Reel đính kèm'
+                : /Story/i.test(allTypesStr)
+                  ? 'Story được chia sẻ'
+                  : /Photo|Image|Media/i.test(allTypesStr)
+                    ? 'Hình ảnh đính kèm'
+                    : /Call/i.test(allTypesStr)
+                      ? 'Cuộc gọi'
+                      : 'Tệp đính kèm Instagram';
+            const fbid = `stub_${mid}`;
+            pending.attachments.set(`${mid}::${fbid}`, {
+              messageId: mid,
+              threadKey,
+              attachmentFbid: fbid,
+              attachmentType: 7,
+              category: 'xma',
+              filename: '',
+              mimeType: '',
+              filesize: 0,
+              width: 0,
+              height: 0,
+              playableDurationMs: 0,
+              previewUrl: '',
+              previewUrlFallback: '',
+              playableUrl: '',
+              playableUrlFallback: '',
+              dashManifest: '',
+              titleText: extracted.titles[0] || label,
+              subtitleText: extracted.subtitles[0] || '',
+              actionUrl: extracted.actionUrls[0] || '',
+            });
+          }
+        } catch {}
       }
 
       // Pass 4: Detect messages that vanished from an actively mounted IG thread (unsent on IG!)

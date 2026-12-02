@@ -71,37 +71,23 @@ jobs:
           cat > release-notes.md <<EOF
           ## Metakit+ ${TAG}
 
-          Extension Chrome (Manifest V3) dành cho **Facebook, Messenger & Instagram** — khôi phục tin nhắn/media đã thu hồi (Cloud + E2EE + Instagram Direct) và tải ảnh, video HD, story, voice chuẩn định dạng gốc.
+          Tiện ích mở rộng trình duyệt (Manifest V3) cho **Facebook**, **Messenger** và **Instagram**.
 
-          ---
+          ### Cài đặt nhanh
 
-          ### Cài đặt nhanh (Không cần build)
+          1. Tải tệp **\`${ZIP_NAME}\`** ở mục **Assets** bên dưới và giải nén ra một thư mục cố định.
+          2. Mở **\`chrome://extensions/\`** (hoặc \`edge://extensions/\`, \`brave://extensions/\`) và bật **Developer mode**.
+          3. Chọn **Load unpacked** → chọn thư mục vừa giải nén (chứa \`manifest.json\`).
+          4. Tải lại (\`F5\`) các tab Facebook, Messenger hoặc Instagram đang mở.
 
-          1. Tải file **\`${ZIP_NAME}\`** ở mục **Assets** bên dưới và giải nén thành một thư mục (ví dụ: \`metakit-plus\`).
-          2. Mở Chrome / Edge / Brave / Cốc Cốc và truy cập **\`chrome://extensions/\`**.
-          3. Bật **Chế độ dành cho nhà phát triển (Developer mode)** ở góc trên bên phải.
-          4. Bấm **Tải tiện ích đã giải nén (Load unpacked)** → chọn thư mục vừa giải nén (thư mục chứa \`manifest.json\`).
-          5. Tải lại (F5) các tab **Facebook**, **Messenger** hoặc **Instagram** để bắt đầu sử dụng.
+          ### Có gì trong bản ${TAG}
 
-          ---
+          - **Khôi phục tin nhắn thu hồi** cho Messenger (Cloud & mã hóa đầu cuối) và Instagram Direct — hỗ trợ văn bản, lịch sử chỉnh sửa, ảnh, video, GIF, nhãn dán, tin nhắn thoại, tệp và bài viết/Reels chia sẻ.
+          - **Kho lưu trữ Vault & Popup** được thiết kế lại gọn gàng, hỗ trợ tìm kiếm nhanh, xem ảnh toàn màn hình mượt mà và chế độ Sáng/Tối.
+          - **Tải media chất lượng gốc**: Story (FB/IG), Reels, ảnh/video bài viết & bình luận và tin nhắn thoại Messenger, tự động đặt tên tệp dễ đọc.
+          - **100% cục bộ**: Toàn bộ dữ liệu lưu trực tiếp trên trình duyệt, không gửi ra máy chủ bên ngoài.
 
-          ### Điểm nổi bật trong bản ${TAG}
-
-          - **Kiến trúc hiện đại**: Giao diện Popup & Vault viết bằng **React 19 + Vite (Bun)** cùng bộ icon **\`lucide-react\`** và biểu tượng **Metakit+** mới (Meta Infinity + \`+\`).
-          - **Khôi phục tin thu hồi tại chỗ (In-place)**:
-            - Hỗ trợ **Facebook Messenger** (cả Cloud \`FBBroker\` & mã hóa đầu cuối \`E2EE / WhatsApp\`) và **Instagram Direct** (\`Relay SlideMessage\`).
-            - Hiển thị nội dung gốc ngay trong bong bóng thu hồi, tự căn tương phản màu theo theme chat, ẩn các tin rỗng thu hồi trước khi cài.
-          - **Kho lưu trữ Vault chuẩn 1:1 Messenger**:
-            - Bố cục 3 cột (\`Đoạn chat\`, khung chat theo dòng thời gian, panel thông tin drill-down gom media theo tháng), Lightbox toàn màn hình có nền blur ambient + dải filmstrip.
-          - **Tải media chuẩn định dạng gốc & tên file dễ đọc**:
-            - **Story Facebook & Instagram** (Ảnh & Video HD có tiếng) ngay trên thanh góc trên phải cạnh \`🔇 ⏸ •••\`.
-            - **Tin nhắn thoại Messenger (kể cả E2EE)** ngay trong menu \`⋮\` → \`Tải xuống âm thanh\` (\`.m4a\`, \`.ogg\`, \`.mp3\`).
-            - **Ảnh/Video/Reels bài viết & bình luận** với nút kính mờ cố định góc (tự né nút gốc như loa \`🔊\` của Reels, ẩn khi cuộn), đặt tên tự động dạng \`<nền_tảng>_<loại>_<tác_giả>_YYYYMMDD-HHmmss\`.
-          - **100% cục bộ & riêng tư**: Toàn bộ dữ liệu lưu trong IndexedDB ngay trên máy bạn, không gửi dữ liệu ra máy chủ ngoài.
-
-          ---
-
-          ### Kiểm tra toàn vẹn (SHA-256)
+          ### SHA-256
 
           \`\`\`text
           ${SHA}  ${ZIP_NAME}
