@@ -1,0 +1,257 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+import {
+  ATTACHMENT_CATEGORY,
+  ATTACHMENT_TYPE,
+  buildMessengerThreadUrl,
+  extFromMime,
+  extFromUrl,
+  formatBreadcrumb,
+  formatBytes,
+  formatDuration,
+  formatMessengerPath,
+  formatRelativeTime,
+  getAttachmentCategory,
+  isSystemNoticeText,
+  isValidHttpUrl,
+  isVaultedText,
+  parseDashManifestUrls,
+  sanitizeDownloadFilename,
+} from '../src/shared/constants.js';
+import {
+  mergeAttachmentRecord,
+  mergeMessageRecord,
+} from '../src/shared/db.js';
+import { buildCandidateUrls } from '../src/background/media-queue.js';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// 1. Manifest & file integrity check
+const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+assert.equal(manifest.manifest_version, 3);
+assert.ok(fs.existsSync(path.join(root, manifest.background.service_worker)));
+assert.ok(fs.existsSync(path.join(root, manifest.action.default_popup)));
+for (const iconPath of Object.values(manifest.icons)) {
+  assert.ok(fs.existsSync(path.join(root, iconPath)), `Missing icon: ${iconPath}`);
+}
+for (const cs of manifest.content_scripts) {
+  for (const jsPath of cs.js) {
+    assert.ok(fs.existsSync(path.join(root, jsPath)), `Missing content script: ${jsPath}`);
+  }
+}
+
+// 2. Syntax check all JS files
+const jsFiles = [
+  'src/shared/constants.js',
+  'src/shared/db.js',
+  'src/background/media-queue.js',
+  'src/background/service-worker.js',
+  'src/content/inject.js',
+  'src/content/content.js',
+  'src/ui/icons.js',
+  'src/ui/popup.js',
+  'src/ui/vault.js',
+];
+for (const f of jsFiles) {
+  execFileSync(process.execPath, ['--check', path.join(root, f)]);
+}
+
+// 3. Attachment classification across all Messenger types
+assert.equal(getAttachmentCategory(ATTACHMENT_TYPE.STICKER), ATTACHMENT_CATEGORY.STICKER);
+assert.equal(getAttachmentCategory(ATTACHMENT_TYPE.THIRD_PARTY_STICKER), ATTACHMENT_CATEGORY.STICKER);
+assert.equal(getAttachmentCategory(ATTACHMENT_TYPE.IMAGE), ATTACHMENT_CATEGORY.IMAGE);
+assert.equal(getAttachmentCategory(ATTACHMENT_TYPE.ANIMATED_IMAGE), ATTACHMENT_CATEGORY.GIF);
+assert.equal(getAttachmentCategory(ATTACHMENT_TYPE.IMAGE, 'image/gif'), ATTACHMENT_CATEGORY.GIF);
+assert.equal(getAttachmentCategory(ATTACHMENT_TYPE.VIDEO), ATTACHMENT_CATEGORY.VIDEO);
+assert.equal(getAttachmentCategory(ATTACHMENT_TYPE.EPHEMERAL_VIDEO), ATTACHMENT_CATEGORY.VIDEO);
+assert.equal(getAttachmentCategory(ATTACHMENT_TYPE.AUDIO), ATTACHMENT_CATEGORY.AUDIO);
+assert.equal(getAttachmentCategory(ATTACHMENT_TYPE.SOUND_BITE), ATTACHMENT_CATEGORY.AUDIO);
+assert.equal(getAttachmentCategory(ATTACHMENT_TYPE.FILE), ATTACHMENT_CATEGORY.FILE);
+assert.equal(getAttachmentCategory(ATTACHMENT_TYPE.XMA), ATTACHMENT_CATEGORY.XMA);
+
+// 4. DASH manifest XML parsing (picks highest bandwidth video + unescapes &amp;)
+const sampleDash = `
+<MPD>
+  <AdaptationSet>
+    <Representation mimeType="video/mp4" bandwidth="400000">
+      <BaseURL>https://video.fbcdn.net/low.mp4?a=1&amp;b=2</BaseURL>
+    </Representation>
+    <Representation mimeType="video/mp4" bandwidth="2500000">
+      <BaseURL>https://video.fbcdn.net/hd.mp4?a=1&amp;b=2</BaseURL>
+    </Representation>
+    <Representation mimeType="audio/mp4" bandwidth="128000">
+      <BaseURL>https://video.fbcdn.net/audio.m4a?x=1&amp;y=2</BaseURL>
+    </Representation>
+  </AdaptationSet>
+</MPD>`;
+const dash = parseDashManifestUrls(sampleDash);
+assert.equal(dash.videoUrl, 'https://video.fbcdn.net/hd.mp4?a=1&b=2');
+assert.equal(dash.audioUrl, 'https://video.fbcdn.net/audio.m4a?x=1&y=2');
+
+// 5. buildCandidateUrls fallback chain
+const videoUrls = buildCandidateUrls({
+  category: 'video',
+  playableUrl: 'https://scontent.fbcdn.net/v.mp4',
+  playableUrlFallback: 'https://scontent.fbcdn.net/v2.mp4',
+  dashManifest: sampleDash,
+});
+assert.deepEqual(videoUrls, [
+  'https://scontent.fbcdn.net/v.mp4',
+  'https://scontent.fbcdn.net/v2.mp4',
+  'https://video.fbcdn.net/hd.mp4?a=1&b=2',
+]);
+
+// 6. Unsent preservation & edit history merge logic
+const { merged: saved1, newlyUnsent: u1 } = mergeMessageRecord(null, {
+  messageId: 'mid.1',
+  threadKey: '12345',
+  senderId: '999',
+  timestampMs: 1796224352000,
+  text: 'Bí mật ban đầu',
+  isUnsent: false,
+});
+assert.equal(u1, false);
+assert.equal(saved1.text, 'Bí mật ban đầu');
+assert.equal(saved1.isUnsent, 0);
+
+// Message gets edited
+const { merged: edited } = mergeMessageRecord(saved1, {
+  messageId: 'mid.1',
+  text: 'Bí mật đã sửa',
+  editCount: 1,
+  isUnsent: false,
+});
+assert.equal(edited.text, 'Bí mật đã sửa');
+assert.equal(edited.editHistory.length, 1);
+assert.equal(edited.editHistory[0].text, 'Bí mật ban đầu');
+
+// Message gets unsent (Facebook clears text to null!)
+const { merged: unsent, newlyUnsent: u2 } = mergeMessageRecord(edited, {
+  messageId: 'mid.1',
+  text: null,
+  isUnsent: true,
+  unsentTimestampMs: 1796224399000,
+});
+assert.equal(u2, true);
+assert.equal(unsent.isUnsent, 1);
+assert.equal(unsent.text, 'Bí mật đã sửa', 'Must preserve original text when unsent!');
+assert.equal(unsent.unsentTimestampMs, 1796224399000);
+
+// Subsequent re-sync must NOT clear isUnsent or text
+const { merged: resynced, newlyUnsent: u3 } = mergeMessageRecord(unsent, {
+  messageId: 'mid.1',
+  text: '',
+  isUnsent: false,
+});
+assert.equal(u3, false);
+assert.equal(resynced.isUnsent, 1);
+assert.equal(resynced.text, 'Bí mật đã sửa');
+
+// 7. Attachment merge preserves saved blobKey
+const att1 = mergeAttachmentRecord(null, {
+  messageId: 'mid.1',
+  attachmentFbid: 'att_1',
+  category: 'video',
+  filename: 'clip.mp4',
+  blobKey: 'att:att_1',
+});
+const att2 = mergeAttachmentRecord(att1, {
+  messageId: 'mid.1',
+  attachmentFbid: 'att_1',
+  filename: '',
+  blobKey: '',
+});
+assert.equal(att2.blobKey, 'att:att_1');
+assert.equal(att2.filename, 'clip.mp4');
+assert.equal(att2.blobStatus, 'saved');
+
+// 8. Pure BigInt I64 decoding check (matches live Messenger ReStore [418, 926624815] & negative low word!)
+function i64ToString(v) {
+  const hi = BigInt(v[0]);
+  const lo = BigInt(v[1] >>> 0);
+  return ((hi << 32n) | lo).toString();
+}
+assert.equal(i64ToString([418, 926624815]), String(418n * 4294967296n + 926624815n));
+assert.equal(i64ToString([0, -1]), '4294967295');
+assert.equal(i64ToString([-1, -1]), '-1');
+assert.equal(formatBytes(1536), '1.5 KB');
+assert.equal(formatDuration(125000), '2:05');
+
+// 9. Vaulted text detection & clean plaintext upgrade without polluting editHistory
+const garbled = '1000000001##1000000002AQKHSLqaGXBh+3j3H83I2F2CBQx39QN21PKTjt+wMI1gJwpO3/cCSX7EwgC41000000001##1000000002';
+assert.equal(isVaultedText(garbled), true);
+assert.equal(isVaultedText('Xin chào Alice'), false);
+const { merged: vaultedOld } = mergeMessageRecord(null, { messageId: 'mid.v1', text: garbled, isUnsent: false });
+const { merged: upgradedPlain } = mergeMessageRecord(vaultedOld, { messageId: 'mid.v1', text: 'Xin chào Alice', isUnsent: false });
+assert.equal(upgradedPlain.text, 'Xin chào Alice');
+assert.equal(upgradedPlain.editHistory.length, 0, 'Upgrading vaulted text must not pollute editHistory');
+
+// 10. Messenger thread URLs, paths, relative times, and 1:1 vs group breadcrumbs
+assert.equal(
+  buildMessengerThreadUrl('1000000000000001', 'FBBroker'),
+  'https://www.facebook.com/messages/t/1000000000000001'
+);
+assert.equal(
+  buildMessengerThreadUrl('2000000000000002', 'WhatsApp'),
+  'https://www.facebook.com/messages/e2ee/t/2000000000000002'
+);
+assert.equal(buildMessengerThreadUrl('', 'FBBroker'), 'https://www.facebook.com/messages/');
+assert.equal(formatMessengerPath('2000000000000002', 'WhatsApp'), '/messages/e2ee/t/2000000000000002');
+assert.equal(formatMessengerPath('1000000000000001', 'FBBroker'), '/messages/t/1000000000000001');
+assert.equal(formatBreadcrumb('Study Group', 'Bob', false), 'Study Group › Bob');
+assert.equal(formatBreadcrumb('Alice', 'Alice', false), 'Alice');
+assert.equal(formatBreadcrumb('Alice', 'Me', true), 'Alice › Bạn');
+const baseNow = 1796228600000;
+assert.equal(formatRelativeTime(baseNow - 20_000, baseNow), 'Vừa xong');
+assert.equal(formatRelativeTime(baseNow - 5 * 60_000, baseNow), '5 phút');
+assert.equal(formatRelativeTime(baseNow - 3 * 3600_000, baseNow), '3 giờ');
+
+// 11. Download permission, real MIME/URL extension detection & filename sanitization
+assert.ok(manifest.permissions.includes('downloads'), 'downloads permission required for media downloader');
+assert.equal(extFromMime('audio/mp4; codecs="mp4a.40.2"'), 'm4a');
+assert.equal(extFromMime('audio/ogg'), 'ogg');
+assert.equal(extFromMime('video/mp4'), 'mp4');
+assert.equal(extFromMime('image/webp'), 'webp');
+assert.equal(extFromUrl('https://scontent-hkg1-1.xx.fbcdn.net/v/t39/photo.jpg?oe=123'), 'jpg');
+assert.equal(extFromUrl('https://scontent-hkg1-1.xx.fbcdn.net/o1/v/t2/clip.mp4?efg=abc'), 'mp4');
+assert.equal(sanitizeDownloadFilename('fb_story_Sample Author:123', 'mp4'), 'fb_story_Sample_Author_123.mp4');
+assert.ok(sanitizeDownloadFilename('fb_story_test/a:b*c', 'mp4').endsWith('.mp4'));
+assert.ok(!/[<>:"/\\|?*]/.test(sanitizeDownloadFilename('bad:name/with*chars?', 'jpg')));
+
+// 12. Metakit+ rebrand & Instagram Direct URL / manifest / platform support
+assert.equal(manifest.name, 'Metakit+');
+assert.ok(manifest.host_permissions.includes('https://www.instagram.com/*'), 'Instagram host permission required');
+assert.ok(
+  manifest.content_scripts.every((cs) => cs.matches.includes('https://www.instagram.com/*')),
+  'All content scripts must match instagram.com'
+);
+assert.equal(
+  buildMessengerThreadUrl('3000000000000003', 'FBBroker', 'instagram'),
+  'https://www.instagram.com/direct/t/3000000000000003/'
+);
+assert.equal(buildMessengerThreadUrl('', '', 'instagram'), 'https://www.instagram.com/direct/inbox/');
+assert.equal(
+  formatMessengerPath('3000000000000003', 'FBBroker', 'instagram'),
+  '/direct/t/3000000000000003'
+);
+const { merged: igMsg } = mergeMessageRecord(null, {
+  messageId: 'ig.1',
+  threadKey: '3000000000000003',
+  platform: 'instagram',
+  text: 'Hello IG',
+});
+assert.equal(igMsg.platform, 'instagram');
+
+// 13. Avatar URL hygiene (rejects FB relative fallback paths) & system E2EE notice detection
+assert.equal(isValidHttpUrl('https://scontent-hkg4-1.xx.fbcdn.net/v/t39/avatar.jpg'), true);
+assert.equal(isValidHttpUrl('/messaging/lightspeed/media_fallback/?entity_id=123'), false);
+assert.equal(isValidHttpUrl(''), false);
+assert.equal(isSystemNoticeText('Tin nhắn và cuộc gọi được bảo mật bằng tính năng mã hóa đầu cuối.'), true);
+assert.equal(isSystemNoticeText('Messages and calls are secured with end-to-end encryption.'), true);
+assert.equal(isSystemNoticeText('Hello anh em'), false);
+
+console.log('ALL SELF-CHECKS PASSED ✓');

@@ -1,0 +1,1617 @@
+(() => {
+  'use strict';
+
+  if (window.__FB_UNSENT_SAVER_INJECTED__) return;
+  window.__FB_UNSENT_SAVER_INJECTED__ = true;
+
+  const MSG_SRC_MAIN = '__FB_UNSENT_SAVER_MAIN__';
+  const MSG_SRC_ISO = '__FB_UNSENT_SAVER_ISO__';
+  const CURRENT_PLATFORM = location.hostname.includes('instagram.com') ? 'instagram' : 'facebook';
+
+  // Live settings synced from content.js
+  const settings = {
+    enabled: true,
+    autoFetchEnabled: true,
+    autoFetchPages: 3,
+  };
+
+  // --- 1. Bounded URL.createObjectURL hook for E2EE decrypted media blobs ---
+  const MAX_BLOB_CACHE = 300;
+  const BLOB_TTL_MS = 180_000;
+  const blobCache = new Map(); // blobUrl -> { blob, ts }
+
+  const origCreateObjectURL = URL.createObjectURL.bind(URL);
+  URL.createObjectURL = function (obj) {
+    const url = origCreateObjectURL(obj);
+    try {
+      if (obj instanceof Blob && obj.size > 0) {
+        const now = Date.now();
+        blobCache.set(url, { blob: obj, ts: now });
+        if (blobCache.size > MAX_BLOB_CACHE) {
+          for (const [k, v] of blobCache) {
+            if (now - v.ts > BLOB_TTL_MS || blobCache.size > MAX_BLOB_CACHE) {
+              blobCache.delete(k);
+            } else {
+              break;
+            }
+          }
+        }
+      }
+    } catch {}
+    return url;
+  };
+
+  // --- 2. Pure BigInt I64 decoder (100% parity with FB I64.to_string) ---
+  function i64ToString(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (typeof v === 'number' || typeof v === 'bigint') return String(v);
+    if (Array.isArray(v) && v.length === 2 && typeof v[0] === 'number' && typeof v[1] === 'number') {
+      const hi = BigInt(v[0]);
+      const lo = BigInt(v[1] >>> 0);
+      return ((hi << 32n) | lo).toString();
+    }
+    return '';
+  }
+
+  function i64ToNumber(v) {
+    if (v == null) return 0;
+    if (typeof v === 'number') return v;
+    const s = i64ToString(v);
+    const n = Number(s);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  // --- 3. Facebook Text Unvaulter (MWUnvaultedText) ---
+  let cachedUnvaultMod = null;
+  function isVaulted(str) {
+    return typeof str === 'string' && /^\d{6,}##\d{6,}/.test(str);
+  }
+
+  function unvaultText(str, isSecure = false) {
+    if (typeof str !== 'string' || !str) return str ?? null;
+    if (!isVaulted(str)) return str;
+    try {
+      if (!cachedUnvaultMod && typeof window.require === 'function') {
+        cachedUnvaultMod = window.require('MWUnvaultedText');
+      }
+      const fn = cachedUnvaultMod?.getMWUnvaultedText;
+      if (typeof fn === 'function') {
+        let decoded = fn(Boolean(isSecure), str);
+        if (typeof decoded === 'string' && !isVaulted(decoded)) return decoded;
+        // Fallback: try opposite isSecure flag
+        decoded = fn(!isSecure, str);
+        if (typeof decoded === 'string' && !isVaulted(decoded)) return decoded;
+      }
+    } catch {}
+    return str;
+  }
+
+  function classifyAttachment(typeNum, mimeType, filename) {
+    const t = Number(typeNum);
+    const mime = (mimeType || '').toLowerCase();
+    const fname = (filename || '').toLowerCase();
+    if (t === 1 || t === 10 || t === 14 || t === 15) return 'sticker';
+    if (t === 3 || mime === 'image/gif' || fname.endsWith('.gif')) return 'gif';
+    if (t === 2 || t === 8) return 'image';
+    if (t === 4 || t === 9) return 'video';
+    if (t === 5 || t === 12) return 'audio';
+    if (t === 6) return 'file';
+    if (t === 7) return 'xma';
+    if (mime.startsWith('video/')) return 'video';
+    if (mime.startsWith('audio/')) return 'audio';
+    if (mime.startsWith('image/')) return 'image';
+    return 'other';
+  }
+
+  // --- 4. Batched bridge emitter (MAIN -> ISOLATED) ---
+  let selfUserId = '';
+  const pending = {
+    messages: new Map(),
+    orderedMessages: [], // ordered transitions (e.g. prev + unsent)
+    attachments: new Map(),
+    threads: new Map(),
+    contacts: new Map(),
+    stickers: new Map(),
+  };
+  let flushTimer = null;
+
+  function scheduleFlush() {
+    if (flushTimer) return;
+    const count =
+      pending.messages.size +
+      pending.orderedMessages.length +
+      pending.attachments.size +
+      pending.threads.size +
+      pending.contacts.size +
+      pending.stickers.size;
+    if (count >= 45) {
+      flushPending();
+      return;
+    }
+    flushTimer = setTimeout(flushPending, 140);
+  }
+
+  function flushPending() {
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    const msgs = [...pending.messages.values(), ...pending.orderedMessages];
+    const atts = [...pending.attachments.values()];
+    const threads = [...pending.threads.values()];
+    const contacts = [...pending.contacts.values()];
+    const stickers = [...pending.stickers.values()];
+
+    pending.messages.clear();
+    pending.orderedMessages.length = 0;
+    pending.attachments.clear();
+    pending.threads.clear();
+    pending.contacts.clear();
+    pending.stickers.clear();
+
+    if (!msgs.length && !atts.length && !threads.length && !contacts.length && !stickers.length) {
+      return;
+    }
+
+    try {
+      window.postMessage(
+        {
+          source: MSG_SRC_MAIN,
+          type: 'BATCH',
+          payload: { messages: msgs, attachments: atts, threads, contacts, stickers },
+        },
+        '*'
+      );
+    } catch {}
+  }
+
+  // --- 5. Row serializers (with automatic MWUnvaultedText decoding!) ---
+  let lsDb = null;
+
+  function serializeMessage(v) {
+    if (!v || !v.messageId) return null;
+    const messageId = String(v.messageId);
+    const threadKey = i64ToString(v.threadKey);
+    const senderId = i64ToString(v.senderId);
+    const stickerId = i64ToString(v.stickerId);
+    const timestampMs = i64ToNumber(v.timestampMs);
+    const unsentTimestampMs = i64ToNumber(v.unsentTimestampMs);
+    const transportKey = typeof v.transportKey === 'string' ? v.transportKey : '';
+    const isSecure = transportKey === 'WhatsApp';
+
+    const rawText = typeof v.text === 'string' ? v.text : null;
+    const text = rawText != null ? unvaultText(rawText, isSecure) : null;
+    const replySnippet = typeof v.replySnippet === 'string' ? unvaultText(v.replySnippet, isSecure) : null;
+    const replyMessageText = typeof v.replyMessageText === 'string' ? unvaultText(v.replyMessageText, isSecure) : null;
+
+    return {
+      messageId,
+      offlineThreadingId: v.offlineThreadingId ? String(v.offlineThreadingId) : '',
+      platform: CURRENT_PLATFORM,
+      threadKey,
+      senderId,
+      timestampMs,
+      text,
+      stickerId: stickerId && stickerId !== '0' ? stickerId : null,
+      isAdminMessage: Boolean(v.isAdminMessage),
+      isOutgoing: Boolean(selfUserId && senderId === selfUserId),
+      transportKey,
+      replySourceId: v.replySourceId ? String(v.replySourceId) : null,
+      replySnippet,
+      replyMessageText,
+      editCount: i64ToNumber(v.editCount),
+      isUnsent: Boolean(v.isUnsent),
+      unsentTimestampMs,
+    };
+  }
+
+  function serializeAttachment(v) {
+    if (!v || !v.messageId || !v.attachmentFbid) return null;
+    const transportKey = typeof v.transportKey === 'string' ? v.transportKey : '';
+    const isSecure = transportKey === 'WhatsApp';
+    const attachmentType = i64ToNumber(v.attachmentType);
+    const mimeType =
+      v.playableUrlMimeType ||
+      v.attachmentMimeType ||
+      v.previewUrlMimeType ||
+      v.imageUrlMimeType ||
+      '';
+    const filename = typeof v.filename === 'string' ? unvaultText(v.filename, isSecure) : '';
+    const category = classifyAttachment(attachmentType, mimeType, filename);
+
+    const playableUrl = typeof v.playableUrl === 'string' ? v.playableUrl : '';
+    const playableUrlFallback = typeof v.playableUrlFallback === 'string' ? v.playableUrlFallback : '';
+    const previewUrl =
+      (typeof v.previewUrlLarge === 'string' && v.previewUrlLarge) ||
+      (typeof v.previewUrl === 'string' && v.previewUrl) ||
+      '';
+    const previewUrlFallback = typeof v.previewUrlFallback === 'string' ? v.previewUrlFallback : '';
+    const imageUrl = typeof v.imageUrl === 'string' ? v.imageUrl : '';
+
+    return {
+      messageId: String(v.messageId),
+      threadKey: i64ToString(v.threadKey),
+      attachmentFbid: String(v.attachmentFbid),
+      attachmentType,
+      category,
+      filename,
+      filesize: i64ToNumber(v.filesize),
+      mimeType,
+      playableUrl,
+      playableUrlFallback,
+      previewUrl,
+      previewUrlFallback,
+      imageUrl,
+      dashManifest: typeof v.dashManifest === 'string' ? v.dashManifest : '',
+      playableDurationMs: i64ToNumber(v.playableDurationMs),
+      previewWidth: i64ToNumber(v.previewWidthLarge || v.previewWidth),
+      previewHeight: i64ToNumber(v.previewHeightLarge || v.previewHeight),
+      titleText: typeof v.titleText === 'string' ? unvaultText(v.titleText, isSecure) : '',
+      subtitleText: typeof v.subtitleText === 'string' ? unvaultText(v.subtitleText, isSecure) : '',
+      descriptionText: typeof v.descriptionText === 'string' ? unvaultText(v.descriptionText, isSecure) : '',
+      actionUrl: typeof v.actionUrl === 'string' ? v.actionUrl : '',
+      transportKey,
+    };
+  }
+
+  function serializeAttachmentItem(v) {
+    if (!v || !v.messageId || !v.attachmentFbid) return null;
+    const idx = i64ToNumber(v.attachmentIndex);
+    const fbid = `${v.attachmentFbid}_item_${idx}`;
+    const mimeType = v.playableUrlMimeType || v.previewUrlMimeType || '';
+    const category = v.playableUrl ? classifyAttachment(0, mimeType, '') : 'xma';
+    return {
+      messageId: String(v.messageId),
+      threadKey: i64ToString(v.threadKey),
+      attachmentFbid: fbid,
+      attachmentType: 7,
+      category,
+      filename: '',
+      filesize: 0,
+      mimeType,
+      playableUrl: typeof v.playableUrl === 'string' ? v.playableUrl : '',
+      playableUrlFallback: typeof v.playableUrlFallback === 'string' ? v.playableUrlFallback : '',
+      previewUrl:
+        (typeof v.previewUrlLarge === 'string' && v.previewUrlLarge) ||
+        (typeof v.previewUrl === 'string' && v.previewUrl) ||
+        '',
+      previewUrlFallback: typeof v.previewUrlFallback === 'string' ? v.previewUrlFallback : '',
+      imageUrl: typeof v.imageUrl === 'string' ? v.imageUrl : '',
+      dashManifest: typeof v.dashManifest === 'string' ? v.dashManifest : '',
+      playableDurationMs: 0,
+      previewWidth: i64ToNumber(v.previewWidth),
+      previewHeight: i64ToNumber(v.previewHeight),
+      titleText: typeof v.titleText === 'string' ? unvaultText(v.titleText, false) : '',
+      subtitleText: typeof v.subtitleText === 'string' ? unvaultText(v.subtitleText, false) : '',
+      descriptionText: typeof v.bodyText === 'string' ? unvaultText(v.bodyText, false) : '',
+      actionUrl: '',
+      transportKey: '',
+    };
+  }
+
+  function pickHttpUrl(...urls) {
+    for (const u of urls) {
+      if (typeof u === 'string' && /^https?:\/\//i.test(u.trim())) return u.trim();
+    }
+    return '';
+  }
+
+  function serializeThread(v) {
+    if (!v || v.threadKey == null) return null;
+    const threadKey = i64ToString(v.threadKey);
+    if (!threadKey) return null;
+    return {
+      threadKey,
+      platform: CURRENT_PLATFORM,
+      name: typeof v.threadName === 'string' ? unvaultText(v.threadName, false) : '',
+      avatarUrl: pickHttpUrl(v.threadPictureUrl, v.threadPictureUrlFallback),
+      threadType: i64ToNumber(v.threadType),
+      lastActivityMs: i64ToNumber(v.lastActivityTimestampMs),
+    };
+  }
+
+  function recordParticipantRow(v) {
+    if (!v || v.threadKey == null || v.contactId == null) return;
+    const threadKey = i64ToString(v.threadKey);
+    const contactId = i64ToString(v.contactId);
+    if (!threadKey || !contactId || (selfUserId && contactId === selfUserId)) return;
+    const cur = pending.threads.get(threadKey) || { threadKey, platform: CURRENT_PLATFORM, participantIds: [] };
+    if (!cur.participantIds) cur.participantIds = [];
+    if (!cur.participantIds.includes(contactId)) cur.participantIds.push(contactId);
+    pending.threads.set(threadKey, cur);
+  }
+
+  function serializeContact(v) {
+    if (!v || v.id == null) return null;
+    const id = i64ToString(v.id);
+    if (!id) return null;
+    return {
+      id,
+      name: typeof v.name === 'string' ? unvaultText(v.name, false) : '',
+      firstName: typeof v.firstName === 'string' ? unvaultText(v.firstName, false) : '',
+      avatarUrl: pickHttpUrl(v.profilePictureLargeUrl, v.profilePictureUrl, v.profilePictureFallbackUrl),
+    };
+  }
+
+  // Sticker URL lookup cache
+  const stickerUrlsMap = new Map();
+  const pendingStickerMsgLinks = new Map();
+
+  function extractStickerUrls(v) {
+    if (!v) return [];
+    const urls = [];
+    for (const k of ['imageUrl', 'previewUrl', 'spriteUrl', 'animationUrl', 'playableUrl', 'url']) {
+      if (typeof v[k] === 'string' && /^https?:\/\//i.test(v[k]) && !urls.includes(v[k])) {
+        urls.push(v[k]);
+      }
+    }
+    return urls;
+  }
+
+  function recordStickerRow(v) {
+    if (!v || v.stickerId == null) return;
+    const sid = i64ToString(v.stickerId);
+    const urls = extractStickerUrls(v);
+    if (!sid || !urls.length) return;
+    stickerUrlsMap.set(sid, urls);
+    const waiting = pendingStickerMsgLinks.get(sid);
+    if (waiting) {
+      for (const messageId of waiting) {
+        pending.stickers.set(`${messageId}::${sid}`, { messageId, stickerId: sid, urls });
+      }
+      pendingStickerMsgLinks.delete(sid);
+      scheduleFlush();
+    }
+  }
+
+  function linkMessageSticker(msgRec) {
+    if (!msgRec || !msgRec.stickerId) return;
+    const sid = msgRec.stickerId;
+    const urls = stickerUrlsMap.get(sid);
+    if (urls && urls.length) {
+      pending.stickers.set(`${msgRec.messageId}::${sid}`, {
+        messageId: msgRec.messageId,
+        stickerId: sid,
+        urls,
+      });
+    } else {
+      let set = pendingStickerMsgLinks.get(sid);
+      if (!set) {
+        set = new Set();
+        pendingStickerMsgLinks.set(sid, set);
+      }
+      set.add(msgRec.messageId);
+      if (lsDb?.tables?.stickers?.get) {
+        try {
+          const i64 = window.require('I64');
+          const key = i64?.of_string ? [i64.of_string(sid)] : null;
+          if (key) {
+            Promise.resolve(lsDb.tables.stickers.get(key))
+              .then((row) => { if (row) recordStickerRow(row); })
+              .catch(() => {});
+          }
+        } catch {}
+      }
+    }
+  }
+
+  // --- 6. E2EE Unsend Correlator (delete oldMid -> 2ms later add newMid with isUnsent: true!) ---
+  const recentDeletedMsgs = []; // { rec, deletedAt }
+
+  function recordDeletedMessage(rec) {
+    if (!rec || rec.isUnsent) return;
+    const now = Date.now();
+    recentDeletedMsgs.push({ rec, deletedAt: now });
+    // Prune entries older than 15 seconds
+    while (recentDeletedMsgs.length > 80 || (recentDeletedMsgs.length && now - recentDeletedMsgs[0].deletedAt > 15_000)) {
+      recentDeletedMsgs.shift();
+    }
+  }
+
+  function popMatchingDeletedMessage(unsentRec) {
+    const now = Date.now();
+    let bestIdx = -1;
+    let bestDelta = Infinity;
+    for (let i = recentDeletedMsgs.length - 1; i >= 0; i--) {
+      const { rec, deletedAt } = recentDeletedMsgs[i];
+      if (now - deletedAt > 15_000) continue;
+      if (rec.threadKey !== unsentRec.threadKey) continue;
+      if (unsentRec.senderId && rec.senderId && rec.senderId !== unsentRec.senderId) continue;
+      const delta = Math.abs((rec.timestampMs || 0) - (unsentRec.timestampMs || 0));
+      if (delta <= 2500 && delta < bestDelta) {
+        bestDelta = delta;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx !== -1) {
+      const [hit] = recentDeletedMsgs.splice(bestIdx, 1);
+      return hit.rec;
+    }
+    return null;
+  }
+
+  // --- 7. Live ReStore Event Handlers ---
+  function handleMessageEvent(_key, event) {
+    if (!event) return;
+
+    if (event.operation === 'delete' && event.prevValue) {
+      const prev = serializeMessage(event.prevValue);
+      if (prev && !prev.isUnsent) {
+        recordDeletedMessage(prev);
+        // Ensure original message is persisted before deletion even if optimistic->confirmed just happened
+        if (prev.text || prev.stickerId) {
+          pending.messages.set(prev.messageId, prev);
+          linkMessageSticker(prev);
+          scheduleFlush();
+        }
+      }
+      return;
+    }
+
+    if (event.operation === 'add' && event.value) {
+      const rec = serializeMessage(event.value);
+      if (!rec) return;
+
+      // E2EE unsend arrives as `add` with a BRAND NEW messageId + isUnsent: true + text: null!
+      if (rec.isUnsent && !rec.text) {
+        const deletedOrig = popMatchingDeletedMessage(rec);
+        if (deletedOrig) {
+          rec.originalMessageId = deletedOrig.messageId;
+          rec.text = deletedOrig.text;
+          rec.stickerId = rec.stickerId || deletedOrig.stickerId;
+          pending.orderedMessages.push(deletedOrig, rec);
+          linkMessageSticker(rec);
+          scheduleFlush();
+          scheduleFiberScan();
+          return;
+        }
+      }
+
+      pending.messages.set(rec.messageId, rec);
+      linkMessageSticker(rec);
+      scheduleFlush();
+      if (rec.isUnsent) scheduleFiberScan();
+      return;
+    }
+
+    if (event.operation === 'put' && event.value) {
+      const next = serializeMessage(event.value);
+      if (!next) return;
+      const prev = event.prevValue ? serializeMessage(event.prevValue) : null;
+      if (next.isUnsent && prev && !prev.isUnsent) {
+        if (!next.text && prev.text) next.text = prev.text;
+        if (!next.stickerId && prev.stickerId) next.stickerId = prev.stickerId;
+        pending.orderedMessages.push(prev, next);
+        linkMessageSticker(prev);
+        scheduleFlush();
+        scheduleFiberScan();
+      } else {
+        pending.messages.set(next.messageId, next);
+        linkMessageSticker(next);
+        scheduleFlush();
+        if (next.isUnsent) scheduleFiberScan();
+      }
+    }
+  }
+
+  function handleAttachmentEvent(_key, event) {
+    if (!event || (event.operation !== 'add' && event.operation !== 'put') || !event.value) return;
+    const rec = serializeAttachment(event.value);
+    if (!rec) return;
+    pending.attachments.set(`${rec.messageId}::${rec.attachmentFbid}`, rec);
+    scheduleFlush();
+  }
+
+  function handleAttachmentItemEvent(_key, event) {
+    if (!event || (event.operation !== 'add' && event.operation !== 'put') || !event.value) return;
+    const rec = serializeAttachmentItem(event.value);
+    if (!rec) return;
+    pending.attachments.set(`${rec.messageId}::${rec.attachmentFbid}`, rec);
+    scheduleFlush();
+  }
+
+  function handleStickerEvent(_key, event) {
+    if (!event || (event.operation !== 'add' && event.operation !== 'put') || !event.value) return;
+    recordStickerRow(event.value);
+  }
+
+  function handleThreadEvent(_key, event) {
+    if (!event || (event.operation !== 'add' && event.operation !== 'put') || !event.value) return;
+    const rec = serializeThread(event.value);
+    if (!rec) return;
+    pending.threads.set(rec.threadKey, rec);
+    scheduleFlush();
+  }
+
+  function handleContactEvent(_key, event) {
+    if (!event || (event.operation !== 'add' && event.operation !== 'put') || !event.value) return;
+    const rec = serializeContact(event.value);
+    if (!rec) return;
+    pending.contacts.set(rec.id, rec);
+    scheduleFlush();
+  }
+
+  // Idle-chunked ReStore table scan (8ms time slices -> 60fps UI)
+  async function scanTableIdle(table, maxRows, onRow) {
+    if (!table || typeof table.entries !== 'function') return;
+    const iter = table.entries();
+    let count = 0;
+    while (count < maxRows) {
+      const start = performance.now();
+      while (count < maxRows && performance.now() - start < 8) {
+        const res = await iter.next();
+        if (res.done) return;
+        count++;
+        if (res.value && res.value[1]) {
+          try { onRow(res.value[1]); } catch {}
+        }
+      }
+      await new Promise((r) => setTimeout(r, 16));
+    }
+  }
+
+  let isScanningReStore = false;
+  async function scanAllReStoreTables() {
+    if (!lsDb || isScanningReStore) return;
+    isScanningReStore = true;
+    try {
+      await scanTableIdle(lsDb.tables.threads, 500, (v) => {
+        const r = serializeThread(v);
+        if (r) pending.threads.set(r.threadKey, r);
+      });
+      await scanTableIdle(lsDb.tables.participants, 2000, (v) => recordParticipantRow(v));
+      await scanTableIdle(lsDb.tables.contacts, 1500, (v) => {
+        const r = serializeContact(v);
+        if (r) pending.contacts.set(r.id, r);
+      });
+      await scanTableIdle(lsDb.tables.stickers, 500, (v) => recordStickerRow(v));
+      await scanTableIdle(lsDb.tables.messages, 5000, (v) => {
+        const r = serializeMessage(v);
+        if (r) {
+          pending.messages.set(r.messageId, r);
+          linkMessageSticker(r);
+        }
+      });
+      await scanTableIdle(lsDb.tables.attachments, 5000, (v) => {
+        const r = serializeAttachment(v);
+        if (r) pending.attachments.set(`${r.messageId}::${r.attachmentFbid}`, r);
+      });
+      await scanTableIdle(lsDb.tables.attachment_items, 1000, (v) => {
+        const r = serializeAttachmentItem(v);
+        if (r) pending.attachments.set(`${r.messageId}::${r.attachmentFbid}`, r);
+      });
+      flushPending();
+    } finally {
+      isScanningReStore = false;
+    }
+  }
+
+  async function attachReStore(db) {
+    lsDb = db;
+    try {
+      const cu = window.require('CurrentUser');
+      const id = cu?.getID?.();
+      const nonFb = cu?.getEIMU?.() || cu?.getPossiblyNonFacebookUserID?.();
+      selfUserId = String((id && id !== '0') ? id : (nonFb && nonFb !== '0' ? nonFb : ''));
+    } catch {}
+
+    try { db.tables.messages?.subscribe(handleMessageEvent, undefined, undefined); } catch {}
+    try { db.tables.attachments?.subscribe(handleAttachmentEvent, undefined, undefined); } catch {}
+    try { db.tables.attachment_items?.subscribe(handleAttachmentItemEvent, undefined, undefined); } catch {}
+    try { db.tables.stickers?.subscribe(handleStickerEvent, undefined, undefined); } catch {}
+    try { db.tables.threads?.subscribe(handleThreadEvent, undefined, undefined); } catch {}
+    try {
+      db.tables.participants?.subscribe((_k, ev) => {
+        if (ev && (ev.operation === 'add' || ev.operation === 'put') && ev.value) {
+          recordParticipantRow(ev.value);
+          scheduleFlush();
+        }
+      }, undefined, undefined);
+    } catch {}
+    try { db.tables.contacts?.subscribe(handleContactEvent, undefined, undefined); } catch {}
+
+    await scanAllReStoreTables();
+    scheduleFiberScan();
+  }
+
+  let initAttempts = 0;
+  function tryConnectReStore() {
+    initAttempts++;
+    try {
+      if (typeof window.require === 'function') {
+        const mod = window.require('LSDatabaseSingleton');
+        if (mod && mod.LSDatabaseSingleton) {
+          Promise.resolve(mod.LSDatabaseSingleton)
+            .then((db) => {
+              if (db && db.tables && db.tables.messages) {
+                attachReStore(db);
+              } else if (initAttempts < 25) {
+                setTimeout(tryConnectReStore, Math.min(4000, 400 * initAttempts));
+              }
+            })
+            .catch(() => {
+              if (initAttempts < 25) {
+                setTimeout(tryConnectReStore, Math.min(4000, 400 * initAttempts));
+              }
+            });
+          return;
+        }
+      }
+    } catch {}
+    if (initAttempts < 30) {
+      setTimeout(tryConnectReStore, Math.min(4000, 300 * initAttempts));
+    }
+  }
+
+  // --- 7b. Instagram Direct ("OffMsys" Slide / Relay Store) Capture ---
+  // Live-verified on instagram.com/direct/t/...: IG Web stores Direct threads,
+  // users, messages, attachments & unsend tombstones in RelayEnvironment Store.
+  let igRelayStore = null;
+  let igRelayAttempts = 0;
+  let igScanTimer = null;
+  const igThreadFbidToKey = new Map();
+  const igKnownMsgs = new Map(); // messageId -> { threadKey, senderId, timestampMs }
+
+  function findRelayEnvironment() {
+    const mount = document.querySelector('[id^="mount_0_0"]');
+    if (!mount) return null;
+    const rk = Object.keys(mount).find((k) => k.startsWith('__reactContainer$'));
+    if (!rk) return null;
+    const q = [mount[rk]];
+    let n = 0;
+    while (q.length && n < 20000) {
+      const f = q.shift();
+      n++;
+      const p = f.memoizedProps;
+      const cand = p?.environment || p?.value?.environment;
+      if (cand && typeof cand.getStore === 'function') return cand;
+      if (f.child) q.push(f.child);
+      if (f.sibling) q.push(f.sibling);
+    }
+    return null;
+  }
+
+  function scanInstagramRelayStore() {
+    if (!igRelayStore) return;
+    try {
+      const src = igRelayStore.getSource?.();
+      const ids = src?.getRecordIDs?.();
+      if (!ids || !ids.length) return;
+      const getRef = (ref) => (ref && ref.__ref ? src.get(ref.__ref) : null);
+
+      // Ensure selfUserId is resolved on Instagram
+      if (!selfUserId) {
+        try {
+          const cu = window.require('CurrentUser');
+          const id = cu?.getEIMU?.() || cu?.getPossiblyNonFacebookUserID?.() || cu?.getID?.();
+          if (id && id !== '0') selfUserId = String(id);
+        } catch {}
+      }
+
+      // Pass 1: Users & Contacts (SlideUser + XDTUserDict)
+      for (const id of ids) {
+        const rec = src.get(id);
+        if (!rec) continue;
+        if (rec.__typename === 'SlideUser' && rec.id) {
+          const ud = getRef(rec.user_dict);
+          const cid = String(rec.id);
+          const name = rec.name || ud?.full_name || ud?.username || '';
+          const pic = ud?.profile_pic_url || '';
+          if (name || pic) {
+            pending.contacts.set(cid, {
+              id: cid,
+              name,
+              username: ud?.username || '',
+              avatarUrl: pic,
+              updatedAt: Date.now(),
+            });
+          }
+        }
+      }
+
+      // Pass 2: Threads (XFBIGDirectViewerThread)
+      for (const id of ids) {
+        const rec = src.get(id);
+        if (!rec || rec.__typename !== 'XFBIGDirectViewerThread') continue;
+        const fbid = String(rec.thread_fbid || rec.id || '');
+        const tKey = String(rec.thread_key || fbid);
+        if (!tKey) continue;
+        if (fbid) igThreadFbidToKey.set(fbid, tKey);
+
+        let avatarUrl = rec.thread_image_url || '';
+        const userRefs = rec.users?.__refs || [];
+        let fallbackName = '';
+        for (const uRef of userRefs) {
+          const ud = src.get(uRef);
+          if (!ud) continue;
+          if (!avatarUrl && ud.profile_pic_url) avatarUrl = ud.profile_pic_url;
+          if (!fallbackName && (ud.full_name || ud.username)) fallbackName = ud.full_name || ud.username;
+        }
+        const name = rec.thread_title || fallbackName || '';
+        pending.threads.set(tKey, {
+          threadKey: tKey,
+          name,
+          avatarUrl,
+          threadType: rec.is_group ? 2 : 1,
+          transportKey: 'FBBroker',
+          platform: 'instagram',
+          lastActivityMs: Number(rec.last_activity_timestamp_ms) || 0,
+          updatedAt: Date.now(),
+        });
+      }
+
+      // Pass 3: Messages & Attachments (SlideMessage)
+      const aliveNow = new Set();
+      const aliveThreadKeys = new Set();
+      for (const id of ids) {
+        const rec = src.get(id);
+        if (!rec || rec.__typename !== 'SlideMessage') continue;
+        const mid = String(rec.message_id || rec.id || '');
+        if (!mid) continue;
+        aliveNow.add(mid);
+
+        const rawThread = String(rec.thread_fbid || '');
+        const threadKey = igThreadFbidToKey.get(rawThread) || rawThread;
+        if (threadKey) aliveThreadKeys.add(threadKey);
+        const senderId = String(rec.sender_fbid || '');
+        const tsMs = Number(rec.timestamp_ms || rec.client__timestamp_ms) || Date.now();
+        const isUnsent = Boolean(rec.tombstone_reason);
+
+        const content = getRef(rec.content);
+        let text = typeof rec.text_body === 'string' && rec.text_body ? rec.text_body : null;
+        if (!text && content && typeof content.text_body === 'string' && content.text_body) {
+          text = content.text_body;
+        }
+
+        const isOutgoing = Boolean(selfUserId && senderId && senderId === selfUserId);
+        igKnownMsgs.set(mid, { threadKey, senderId, timestampMs: tsMs, isOutgoing });
+
+        pending.messages.set(mid, {
+          messageId: mid,
+          threadKey,
+          senderId,
+          timestampMs: tsMs,
+          text,
+          isUnsent,
+          unsentTimestampMs: isUnsent ? Date.now() : 0,
+          offlineThreadingId: String(rec.offline_threading_id || ''),
+          editCount: Array.isArray(rec.slide_edit_history?.__refs) ? rec.slide_edit_history.__refs.length : 0,
+          transportKey: 'FBBroker',
+          platform: 'instagram',
+          isOutgoing,
+          stickerId: '',
+        });
+
+        // Extract attachments from SlideMessage content
+        if (content) {
+          const cType = content.__typename || '';
+          const attRefs = content.attachments?.__refs || (content.attachment?.__ref ? [content.attachment.__ref] : []);
+          for (const aRef of attRefs) {
+            const a = src.get(aRef);
+            if (!a) continue;
+            const fbid = String(a.attachment_fbid || a.id || `${mid}_att`);
+            const url = a.attachment_cdn_url || a.playable_url || a.preview_cdn_url || '';
+            const previewUrl = a.preview_cdn_url || a.preview_cdn_fallback_url || '';
+            if (!url && !previewUrl) continue;
+            const aType = Number(a.attachment_type) || (/Video/i.test(cType) ? 4 : /Audio|Voice/i.test(cType) ? 5 : /Animated/i.test(cType) ? 3 : /Sticker/i.test(cType) ? 1 : 2);
+            const category = classifyAttachmentType(aType, '');
+            pending.attachments.set(`${mid}::${fbid}`, {
+              messageId: mid,
+              threadKey,
+              attachmentFbid: fbid,
+              attachmentType: aType,
+              category,
+              filename: a.filename || '',
+              mimeType: '',
+              filesize: Number(a.filesize) || 0,
+              width: Number(a.preview_width) || 0,
+              height: Number(a.preview_height) || 0,
+              playableDurationMs: Number(a.playable_duration_ms) || 0,
+              previewUrl,
+              previewUrlFallback: a.preview_cdn_fallback_url || '',
+              playableUrl: url,
+              playableUrlFallback: a.attachment_cdn_fallback_url || '',
+              dashManifest: '',
+              titleText: '',
+              subtitleText: '',
+              actionUrl: '',
+            });
+          }
+
+          if (/XMA/i.test(cType)) {
+            const xmaUrl = content.target_url || content.action_url || '';
+            const title = content.title_text || content.header_title_text || '';
+            const sub = content.subtitle_text || '';
+            const prevImg = getRef(content.preview_image) || getRef(content.preview);
+            const prevUrl = prevImg?.url || prevImg?.preview_cdn_url || '';
+            if (xmaUrl || title || prevUrl) {
+              const fbid = `xma_${mid}`;
+              pending.attachments.set(`${mid}::${fbid}`, {
+                messageId: mid,
+                threadKey,
+                attachmentFbid: fbid,
+                attachmentType: 7,
+                category: 'xma',
+                filename: '',
+                mimeType: '',
+                filesize: 0,
+                width: 0,
+                height: 0,
+                playableDurationMs: 0,
+                previewUrl: prevUrl,
+                previewUrlFallback: '',
+                playableUrl: '',
+                playableUrlFallback: '',
+                dashManifest: '',
+                titleText: title,
+                subtitleText: sub,
+                actionUrl: xmaUrl,
+              });
+            }
+          }
+        }
+      }
+
+      // Pass 4: Detect messages that vanished from an actively mounted IG thread (unsent on IG!)
+      // Guard with aliveThreadKeys.has(info.threadKey) so Relay GC of an unmounted thread never false-triggers unsend.
+      if (aliveNow.size > 0) {
+        for (const [mid, info] of igKnownMsgs) {
+          if (!aliveNow.has(mid) && aliveThreadKeys.has(info.threadKey)) {
+            pending.messages.set(mid, {
+              messageId: mid,
+              threadKey: info.threadKey,
+              senderId: info.senderId,
+              timestampMs: info.timestampMs,
+              text: null,
+              isUnsent: true,
+              unsentTimestampMs: Date.now(),
+              transportKey: 'FBBroker',
+              platform: 'instagram',
+              isOutgoing: info.isOutgoing,
+            });
+            igKnownMsgs.delete(mid);
+          }
+        }
+      }
+
+      scheduleFlush();
+    } catch {}
+  }
+
+  function scheduleInstagramRelayScan() {
+    if (igScanTimer) return;
+    igScanTimer = setTimeout(() => {
+      igScanTimer = null;
+      scanInstagramRelayStore();
+    }, 260);
+  }
+
+  function tryConnectInstagramRelay() {
+    if (CURRENT_PLATFORM !== 'instagram' || igRelayStore) return;
+    igRelayAttempts++;
+    const env = findRelayEnvironment();
+    if (env) {
+      igRelayStore = env.getStore();
+      if (igRelayStore && typeof igRelayStore.notify === 'function' && !igRelayStore.__metakitHooked) {
+        const origNotify = igRelayStore.notify.bind(igRelayStore);
+        igRelayStore.notify = function (...args) {
+          const res = origNotify(...args);
+          scheduleInstagramRelayScan();
+          return res;
+        };
+        igRelayStore.__metakitHooked = true;
+      }
+      scanInstagramRelayStore();
+      return;
+    }
+    if (igRelayAttempts < 30) {
+      setTimeout(tryConnectInstagramRelay, Math.min(3500, 400 * igRelayAttempts));
+    }
+  }
+
+  // --- 8. Fast Root React Container Fiber Scanner (works around Meta's __ext DOM wrapper!) ---
+  // In ONE ~15ms pass, finds:
+  //   (A) Visible Unsent Message bubbles -> tags exact DOM host element for Shadow DOM restore card
+  //   (B) Visible Attachment components -> captures E2EE data:image/... & blob:... media directly!
+  //   (C) Open MWMessageScrollList instances -> triggers auto-fetch of older message pages!
+  const capturedMediaKeys = new Set(); // `${attId}::${srcKey}`
+  const voiceUrlGetters = new Map(); // attachmentFbid -> { getPlayableUrl, attachment }
+  const taggedUnsentAnchors = new WeakMap(); // el -> { slotId, messageId }
+  const autoFetchCountByList = new WeakMap(); // fiber/list -> pagesFetched
+  let lastAutoFetchAt = 0;
+  let slotSeq = 0;
+  let fiberScanTimer = null;
+
+  function getReactRootFiber() {
+    const mount =
+      document.querySelector('[id^="mount_0_0"]') ||
+      document.getElementById('facebook') ||
+      document.body?.firstElementChild;
+    if (!mount) return null;
+    const keys = Object.getOwnPropertyNames(mount);
+    for (const k of keys) {
+      if (k.startsWith('__reactContainer$') || k.startsWith('__reactFiber$')) {
+        const val = mount[k];
+        return val && val.current ? val.current : val;
+      }
+    }
+    return null;
+  }
+
+  function firstHostElement(fiber) {
+    if (!fiber) return null;
+    if (fiber.stateNode instanceof Element) return fiber.stateNode;
+    // Bounded BFS inside fiber.child subtree (handles Fragments, Suspense, Context providers with null first-child)
+    const queue = [];
+    if (fiber.child) queue.push(fiber.child);
+    let steps = 0;
+    while (queue.length && steps < 80) {
+      const cur = queue.shift();
+      steps++;
+      if (!cur) continue;
+      if (cur.stateNode instanceof Element) return cur.stateNode;
+      if (cur.child) queue.push(cur.child);
+      if (cur.sibling) queue.push(cur.sibling);
+    }
+    return null;
+  }
+
+  function dataUriToBlob(dataUri) {
+    try {
+      const comma = dataUri.indexOf(',');
+      if (comma === -1) return null;
+      const header = dataUri.slice(5, comma);
+      const isBase64 = header.includes(';base64');
+      const mime = header.split(';')[0] || 'application/octet-stream';
+      const body = dataUri.slice(comma + 1);
+      if (isBase64) {
+        const bin = atob(body);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return new Blob([bytes], { type: mime });
+      }
+      return new Blob([decodeURIComponent(body)], { type: mime });
+    } catch {
+      return null;
+    }
+  }
+
+  async function captureAttachmentFromHost(att, hostEl) {
+    if (!att || !att.messageId || !att.attachmentFbid || !hostEl) return;
+    const attId = `${att.messageId}::${att.attachmentFbid}`;
+    if (capturedMediaKeys.has(attId)) return;
+
+    const mediaEls = [];
+    const sel = 'img[src], video[src], video source[src], audio[src], a[href^="blob:"]';
+    if (hostEl.matches?.(sel)) mediaEls.push(hostEl);
+    hostEl.querySelectorAll(sel).forEach((el) => mediaEls.push(el));
+    if (!mediaEls.length) return;
+
+    for (const el of mediaEls) {
+      const url = el.getAttribute('src') || el.getAttribute('href') || '';
+      if (!url) continue;
+
+      if (url.startsWith('data:')) {
+        const blob = dataUriToBlob(url);
+        if (!blob || blob.size < 200) continue; // skip tiny 1x1 placeholders
+        capturedMediaKeys.add(attId);
+        emitE2EEBlob(att, blob, el.tagName === 'IMG' && i64ToNumber(att.attachmentType) === 4);
+        return;
+      }
+
+      if (url.startsWith('blob:')) {
+        let blob = blobCache.get(url)?.blob || null;
+        if (!blob) {
+          try {
+            const resp = await fetch(url);
+            if (resp.ok) blob = await resp.blob();
+          } catch {}
+        }
+        if (!blob || blob.size === 0) continue;
+        capturedMediaKeys.add(attId);
+        emitE2EEBlob(att, blob, el.tagName === 'IMG' && i64ToNumber(att.attachmentType) === 4);
+        blobCache.delete(url);
+        return;
+      }
+
+      if (/^https?:\/\//i.test(url) && !att.playableUrl && !att.previewUrl) {
+        capturedMediaKeys.add(attId);
+        const rec = serializeAttachment(att);
+        if (rec) {
+          rec.previewUrl = url;
+          if (el.tagName === 'IMG' || el.tagName === 'VIDEO' || el.tagName === 'AUDIO') {
+            rec.playableUrl = url;
+          }
+          pending.attachments.set(attId, rec);
+          scheduleFlush();
+        }
+        return;
+      }
+    }
+  }
+
+  function emitE2EEBlob(att, blob, isPreview) {
+    const rec = serializeAttachment(att);
+    if (!rec) return;
+    if (!rec.mimeType && blob.type) rec.mimeType = blob.type;
+    if (!rec.filesize) rec.filesize = blob.size;
+    const attId = `${rec.messageId}::${rec.attachmentFbid}`;
+    pending.attachments.set(attId, rec);
+    flushPending();
+
+    const blobKey = isPreview ? `prev:${rec.attachmentFbid}` : (rec.category === 'sticker' ? `sticker:${rec.attachmentFbid}` : `att:${rec.attachmentFbid}`);
+    try {
+      window.postMessage(
+        {
+          source: MSG_SRC_MAIN,
+          type: 'E2EE_BLOB',
+          payload: {
+            attachmentId: attId,
+            blobKey,
+            mimeType: blob.type || rec.mimeType || 'application/octet-stream',
+            filename: rec.filename || '',
+            size: blob.size,
+            isPreview: Boolean(isPreview),
+            blob,
+          },
+        },
+        '*'
+      );
+    } catch {}
+  }
+
+  // Extract best progressive HD/SD MP4 URL from Facebook's CoreVideoPlayer.react implementations array
+  function extractCoreVideoInfo(props) {
+    if (!props || !Array.isArray(props.implementations)) return null;
+    let hdSrc = '';
+    let sdSrc = '';
+    let fallbackSrc = '';
+    for (const impl of props.implementations) {
+      const d = impl?.data;
+      if (!d || typeof d !== 'object') continue;
+      if (!hdSrc && typeof d.hdSrc === 'string' && /^https?:\/\//i.test(d.hdSrc)) hdSrc = d.hdSrc;
+      if (!sdSrc && typeof d.sdSrc === 'string' && /^https?:\/\//i.test(d.sdSrc)) sdSrc = d.sdSrc;
+      if (!fallbackSrc && typeof d.src === 'string' && /^https?:\/\//i.test(d.src)) fallbackSrc = d.src;
+    }
+    const url = hdSrc || sdSrc || fallbackSrc;
+    if (!url) return null;
+    const videoId = String(
+      props.coreVideoPlayerMetaData?.videoFBID ||
+      props.coreVideoPlayerMetaData?.videoId ||
+      ''
+    );
+    return { url, videoId, isHd: Boolean(hdSrc) };
+  }
+
+  // Find the exact inner rounded tombstone pill <div> inside an unsent MWMessageRow so we can edit it in-place!
+  function findTombstonePill(rowEl) {
+    if (!rowEl) return null;
+    const walker = document.createTreeWalker(rowEl, NodeFilter.SHOW_TEXT);
+    let node;
+    let textParent = null;
+    while ((node = walker.nextNode())) {
+      const t = (node.nodeValue || '').trim();
+      if (t.length >= 6 && /đã xóa|đã thu hồi|unsent|deleted a message|removed a message/i.test(t)) {
+        textParent = node.parentElement;
+        break;
+      }
+    }
+    if (textParent) {
+      let cur = textParent;
+      for (let i = 0; i < 6 && cur && cur !== rowEl; i++, cur = cur.parentElement) {
+        if (cur.tagName !== 'DIV') continue;
+        const cs = getComputedStyle(cur);
+        const rad = parseFloat(cs.borderTopLeftRadius) || 0;
+        const hasBox =
+          rad >= 10 ||
+          (cs.borderWidth && parseFloat(cs.borderWidth) > 0) ||
+          (cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent');
+        if (hasBox) return cur;
+      }
+      if (textParent.parentElement && textParent.parentElement !== rowEl) {
+        return textParent.parentElement;
+      }
+    }
+    return rowEl;
+  }
+
+  function runFiberScan({ manualFetch = false } = {}) {
+    fiberScanTimer = null;
+    if (!settings.enabled) return;
+
+    const rootFiber = getReactRootFiber();
+    if (!rootFiber) return;
+
+    const stack = [rootFiber];
+    let visited = 0;
+    const MAX_VISITS = 55000;
+    const foundUnsent = [];
+    const seenUnsentMids = new Set();
+    const scrollListsToFetch = [];
+
+    while (stack.length && visited < MAX_VISITS) {
+      const f = stack.pop();
+      if (!f) continue;
+      visited++;
+
+      const p = f.memoizedProps;
+      const rawType = f.type;
+      const tn =
+        (rawType && typeof rawType === 'object' && (rawType.displayName || rawType.type?.displayName || rawType.type?.name)) ||
+        (typeof rawType === 'function' && (rawType.displayName || rawType.name)) ||
+        '';
+      const typeStr = typeof tn === 'string' ? tn : '';
+
+      if (p && typeof p === 'object') {
+        // (A) Unsent message component — match ONLY ONE canonical row element per messageId!
+        if (
+          p.message &&
+          p.message.messageId &&
+          p.message.isUnsent === true &&
+          (typeStr.includes('MWMessageRow') ||
+            typeStr.includes('MWPMessageListRowWithKeyboardInteractions'))
+        ) {
+          const mid = String(p.message.messageId);
+          if (!seenUnsentMids.has(mid)) {
+            const escapedMid = CSS.escape(mid);
+            // Global DOM dedup: NEVER tag a second element if this messageId is already tagged or mounted!
+            if (
+              document.querySelector(`[data-fbus-mid="${escapedMid}"]`) ||
+              document.querySelector(`.fbus-inline-host[data-fbus-mid="${escapedMid}"]`)
+            ) {
+              seenUnsentMids.add(mid);
+            } else {
+              const rowAnchor = firstHostElement(f);
+              const anchor = findTombstonePill(rowAnchor);
+              if (anchor && !taggedUnsentAnchors.has(anchor) && !anchor.hasAttribute('data-fbus-mid')) {
+                seenUnsentMids.add(mid);
+                const senderId = i64ToString(p.message.senderId);
+                const isOut = selfUserId
+                  ? senderId === selfUserId
+                  : Boolean(p.outgoing ?? p.isOutgoing);
+                const slotId = `fbus_${++slotSeq}`;
+                anchor.setAttribute('data-fbus-slot', slotId);
+                anchor.setAttribute('data-fbus-mid', mid);
+                anchor.setAttribute('data-fbus-out', isOut ? '1' : '0');
+                anchor.setAttribute('data-fbus-pill', anchor !== rowAnchor ? '1' : '0');
+                taggedUnsentAnchors.set(anchor, { slotId, messageId: mid });
+                foundUnsent.push({
+                  slotId,
+                  messageId: mid,
+                  threadKey: i64ToString(p.message.threadKey),
+                  outgoing: isOut,
+                  unsentTimestampMs: i64ToNumber(p.message.unsentTimestampMs),
+                });
+              }
+            }
+          }
+        }
+
+        // (B) Attachment component -> capture E2EE data: / blob: media (both singular p.attachment & array p.attachments!)
+        if (
+          p.attachment &&
+          p.attachment.attachmentFbid &&
+          p.attachment.messageId &&
+          !capturedMediaKeys.has(`${p.attachment.messageId}::${p.attachment.attachmentFbid}`) &&
+          (typeStr.includes('MWV2ChatImage') ||
+            typeStr.includes('MWV2ChatVideo') ||
+            typeStr.includes('MWV2ChatFile') ||
+            typeStr.includes('MWV2Sticker') ||
+            typeStr.includes('MWMessageListAttachment') ||
+            typeStr.includes('MWMessageImage') ||
+            typeStr.includes('MWFilePressable') ||
+            typeStr.includes('MWXMAAttachment'))
+        ) {
+          const hostEl = firstHostElement(f);
+          if (hostEl) {
+            captureAttachmentFromHost(p.attachment, hostEl).catch(() => {});
+          }
+        } else if (
+          Array.isArray(p.attachments) &&
+          p.attachments.length > 0 &&
+          typeStr.includes('MWMessageRowAttachment')
+        ) {
+          const hostEl = firstHostElement(f);
+          if (hostEl) {
+            for (const att of p.attachments) {
+              if (!att || !att.attachmentFbid || !att.messageId) continue;
+              const attType = i64ToNumber(att.attachmentType);
+              // Tag voice/audio messages on MWMessageRowAttachment (works for both E2EE & Cloud even if inner audio component name is minified!)
+              if ((attType === 5 || attType === 12) && !hostEl.hasAttribute('data-fbus-voice-fbid')) {
+                const audioUrl =
+                  (typeof att.playableUrl === 'string' && att.playableUrl) ||
+                  (typeof att.playableUrlFallback === 'string' && att.playableUrlFallback) ||
+                  (typeof att.localPlayableUrl === 'string' && att.localPlayableUrl) ||
+                  '';
+                const mime = att.playableUrlMimeType || att.attachmentMimeType || 'audio/mp4';
+                const fname = typeof att.filename === 'string' ? unvaultText(att.filename, att.transportKey === 'WhatsApp') : '';
+                hostEl.setAttribute('data-fbus-voice-fbid', String(att.attachmentFbid));
+                hostEl.setAttribute('data-fbus-voice-mid', String(att.messageId || ''));
+                hostEl.setAttribute('data-fbus-voice-mime', mime);
+                if (audioUrl) hostEl.setAttribute('data-fbus-voice-url', audioUrl);
+                if (fname) hostEl.setAttribute('data-fbus-voice-name', fname);
+              }
+              if (!capturedMediaKeys.has(`${att.messageId}::${att.attachmentFbid}`)) {
+                captureAttachmentFromHost(att, hostEl).catch(() => {});
+              }
+            }
+          }
+        }
+
+        // (C) Messenger Voice Clip (MWAudioPlayer / MWMessageListAttachmentAudio) -> register E2EE decryptor & tag host
+        if (
+          p.attachment &&
+          p.attachment.attachmentFbid &&
+          (typeof p.getPlayableUrl === 'function' ||
+            typeStr.includes('MWAudioPlayer') ||
+            typeStr.includes('MWMessageListAttachmentAudio'))
+        ) {
+          const att = p.attachment;
+          const fbid = String(att.attachmentFbid);
+          if (typeof p.getPlayableUrl === 'function') {
+            voiceUrlGetters.set(fbid, { getPlayableUrl: p.getPlayableUrl, attachment: att });
+          }
+          const hostEl = firstHostElement(f);
+          if (hostEl && !hostEl.hasAttribute('data-fbus-voice-fbid')) {
+            const audioUrl =
+              (typeof att.playableUrl === 'string' && att.playableUrl) ||
+              (typeof att.playableUrlFallback === 'string' && att.playableUrlFallback) ||
+              (typeof att.localPlayableUrl === 'string' && att.localPlayableUrl) ||
+              '';
+            const mime = att.playableUrlMimeType || att.attachmentMimeType || 'audio/mp4';
+            const fname = typeof att.filename === 'string' ? unvaultText(att.filename, att.transportKey === 'WhatsApp') : '';
+            hostEl.setAttribute('data-fbus-voice-fbid', fbid);
+            hostEl.setAttribute('data-fbus-voice-mid', String(att.messageId || ''));
+            hostEl.setAttribute('data-fbus-voice-mime', mime);
+            if (audioUrl) hostEl.setAttribute('data-fbus-voice-url', audioUrl);
+            if (fname) hostEl.setAttribute('data-fbus-voice-name', fname);
+          }
+        }
+
+        // (D) Facebook Video Player (CoreVideoPlayer.react -> Posts, Reels, Stories, Comments, Watch!)
+        if (typeStr.includes('CoreVideoPlayer') && Array.isArray(p.implementations)) {
+          const vInfo = extractCoreVideoInfo(p);
+          if (vInfo) {
+            const hostEl = firstHostElement(f);
+            const videoEl = hostEl ? (hostEl.tagName === 'VIDEO' ? hostEl : hostEl.querySelector('video')) : null;
+            const target = videoEl || hostEl;
+            if (target && target.getAttribute('data-fbus-vid-url') !== vInfo.url) {
+              target.setAttribute('data-fbus-vid-url', vInfo.url);
+              if (vInfo.videoId) target.setAttribute('data-fbus-vid-id', vInfo.videoId);
+            }
+          }
+        }
+
+        // (E) MWMessageScrollList -> Auto-Fetch older messages without touching scroll position!
+        if (
+          typeStr.includes('MWMessageScrollList') &&
+          p.hasPrevious === true &&
+          !p.isLoadingPrevious &&
+          typeof p.loadPrevious === 'function'
+        ) {
+          scrollListsToFetch.push({ fiber: f, loadPrevious: p.loadPrevious, itemCount: Array.isArray(p.items) ? p.items.length : 0 });
+        }
+      }
+
+      if (f.sibling) stack.push(f.sibling);
+      if (f.child) stack.push(f.child);
+    }
+
+    if (foundUnsent.length) {
+      window.postMessage(
+        {
+          source: MSG_SRC_MAIN,
+          type: 'UNSENT_ROWS_FOUND',
+          payload: foundUnsent,
+        },
+        '*'
+      );
+    }
+
+    // Notify content.js to refresh native Facebook Voice / Story / Post / Comment download buttons
+    window.postMessage({ source: MSG_SRC_MAIN, type: 'MEDIA_DOM_UPDATED' }, '*');
+
+    // Trigger gentle throttled auto-fetch on open Messenger conversations
+    if (scrollListsToFetch.length && (manualFetch || settings.autoFetchEnabled)) {
+      const now = Date.now();
+      const maxPages = Math.max(1, Number(settings.autoFetchPages) || 3);
+      if (manualFetch || now - lastAutoFetchAt >= 1800) {
+        let fetchedAny = false;
+        for (const sl of scrollListsToFetch) {
+          // Track per-list fetched pages on the underlying fiber/alternate pair
+          const prevCount =
+            autoFetchCountByList.get(sl.fiber) ||
+            (sl.fiber.alternate ? autoFetchCountByList.get(sl.fiber.alternate) : 0) ||
+            0;
+          if (manualFetch || prevCount < maxPages) {
+            try {
+              sl.loadPrevious();
+              autoFetchCountByList.set(sl.fiber, prevCount + 1);
+              if (sl.fiber.alternate) autoFetchCountByList.set(sl.fiber.alternate, prevCount + 1);
+              fetchedAny = true;
+            } catch {}
+          }
+        }
+        if (fetchedAny) {
+          lastAutoFetchAt = now;
+          // Schedule follow-up scan after fetched page renders to capture new media & check next page
+          setTimeout(() => scheduleFiberScan(), 2000);
+        }
+      }
+    }
+  }
+
+  function scheduleFiberScan() {
+    if (fiberScanTimer) return;
+    fiberScanTimer = setTimeout(() => {
+      if (typeof requestIdleCallback === 'function') {
+        requestIdleCallback(() => runFiberScan({ manualFetch: false }), { timeout: 800 });
+      } else {
+        runFiberScan({ manualFetch: false });
+      }
+    }, 350);
+  }
+
+  // Trigger background LS range fetch for non-open recent FBBroker threads as well
+  async function triggerBackgroundThreadFetch() {
+    runFiberScan({ manualFetch: true });
+    await scanAllReStoreTables();
+
+    // Also try LSIssueMessagesRangeQuery on up to 5 threads that have hasMoreBefore === true
+    if (!lsDb) return;
+    try {
+      const LSFactory = window.require('LSFactory');
+      const LSIssueMessagesRangeQueryStoredProcedure = window.require('LSIssueMessagesRangeQueryStoredProcedure');
+      const i64 = window.require('I64');
+      if (!LSFactory || !LSIssueMessagesRangeQueryStoredProcedure || !i64) return;
+
+      const rangesTable = lsDb.tables.messages_ranges_v2__generated;
+      if (!rangesTable) return;
+      const targets = [];
+      const it = rangesTable.entries();
+      for (let i = 0; i < 40 && targets.length < 5; i++) {
+        const r = await it.next();
+        if (r.done) break;
+        const v = r.value?.[1];
+        if (v && v.hasMoreBefore && !v.isLoadingBefore && v.threadKey && v.minTimestampMs) {
+          targets.push({ threadKey: v.threadKey, minTimestampMs: v.minTimestampMs });
+        }
+      }
+      if (!targets.length) return;
+
+      const ls = LSFactory(lsDb);
+      for (const t of targets) {
+        try {
+          await LSIssueMessagesRangeQueryStoredProcedure(ls, {
+            threadKey: t.threadKey,
+            referenceTimestampMs: t.minTimestampMs,
+            direction: i64.cast([0, 0]), // 0 = before (older messages)
+          });
+          await new Promise((r) => setTimeout(r, 900));
+        } catch {}
+      }
+    } catch {}
+  }
+
+  // Observe DOM mutations inside body (debounced -> triggers lightweight Fiber scan)
+  function startObserver() {
+    if (!document.body) {
+      document.addEventListener('DOMContentLoaded', startObserver, { once: true });
+      return;
+    }
+    const observer = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        if (m.type === 'childList' && m.addedNodes.length > 0) {
+          for (const n of m.addedNodes) {
+            if (n.nodeType === 1 && !n.classList?.contains('fbus-inline-host')) {
+              scheduleFiberScan();
+              return;
+            }
+          }
+        }
+      }
+    });
+
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+    });
+
+    scheduleFiberScan();
+  }
+
+  // Commands from content.js (ISOLATED)
+  window.addEventListener('message', (ev) => {
+    if (ev.source !== window || !ev.data || ev.data.source !== MSG_SRC_ISO) return;
+    if (ev.data.type === 'RESCAN_DOM') {
+      scheduleFiberScan();
+    } else if (ev.data.type === 'SYNC_SETTINGS' && ev.data.settings) {
+      Object.assign(settings, ev.data.settings);
+      if (settings.autoFetchEnabled) scheduleFiberScan();
+    } else if (ev.data.type === 'TRIGGER_FETCH_MORE') {
+      if (CURRENT_PLATFORM === 'instagram') {
+        scanInstagramRelayStore();
+      }
+      triggerBackgroundThreadFetch().catch(() => {});
+    } else if (ev.data.type === 'RESOLVE_VOICE_URL' && ev.data.reqId && ev.data.fbid) {
+      const { reqId, fbid } = ev.data;
+      (async () => {
+        try {
+          let entry = voiceUrlGetters.get(String(fbid));
+          if (!entry) {
+            runFiberScan();
+            entry = voiceUrlGetters.get(String(fbid));
+          }
+          let url = '';
+          let mimeType = '';
+          if (entry && typeof entry.getPlayableUrl === 'function') {
+            try {
+              const res = await entry.getPlayableUrl(entry.attachment);
+              if (typeof res === 'string' && res) url = res;
+            } catch {
+              try {
+                const res2 = await entry.getPlayableUrl();
+                if (typeof res2 === 'string' && res2) url = res2;
+              } catch {}
+            }
+            mimeType = entry.attachment?.playableUrlMimeType || entry.attachment?.attachmentMimeType || 'audio/mp4';
+            // Also cache decrypted E2EE voice blob into IndexedDB for Vault / unsend recovery!
+            if (url && (url.startsWith('blob:') || url.startsWith('data:'))) {
+              try {
+                const resp = await fetch(url);
+                if (resp.ok) {
+                  const blob = await resp.blob();
+                  if (blob.size > 0) {
+                    mimeType = blob.type || mimeType;
+                    window.postMessage({
+                      source: MSG_SRC_MAIN,
+                      type: 'E2EE_BLOB',
+                      payload: {
+                        attachmentId: String(fbid),
+                        blobKey: `att:${fbid}`,
+                        mimeType,
+                        filename: entry.attachment?.filename || `voice_${fbid}.m4a`,
+                        size: blob.size,
+                        isPreview: false,
+                        blob,
+                      },
+                    }, '*');
+                  }
+                }
+              } catch {}
+            }
+          }
+          window.postMessage({ source: MSG_SRC_MAIN, type: 'VOICE_URL_RESOLVED', reqId, fbid, url, mimeType }, '*');
+        } catch {
+          window.postMessage({ source: MSG_SRC_MAIN, type: 'VOICE_URL_RESOLVED', reqId, fbid, url: '', mimeType: '' }, '*');
+        }
+      })();
+    } else if (ev.data.type === 'RESOLVE_IG_MEDIA' && ev.data.reqId) {
+      const { reqId, pk, shortcode, imgSrc, isVideoHint } = ev.data;
+      try {
+        const result = resolveInstagramRelayMedia({ pk, shortcode, imgSrc, isVideoHint });
+        window.postMessage({ source: MSG_SRC_MAIN, type: 'IG_MEDIA_RESOLVED', reqId, result }, '*');
+      } catch {
+        window.postMessage({ source: MSG_SRC_MAIN, type: 'IG_MEDIA_RESOLVED', reqId, result: null }, '*');
+      }
+    }
+  });
+
+  function extractRelayMediaAsset(src, rec) {
+    if (!rec) return null;
+    // Prefer HD video_versions if media is video (media_type === 2 or video_versions non-empty)
+    const vvRefs = rec.video_versions?.__refs || [];
+    let bestVideo = null;
+    for (const ref of vvRefs) {
+      const v = src.get(ref);
+      if (v && typeof v.url === 'string' && /^https?:\/\//i.test(v.url)) {
+        const score = (Number(v.width) || 0) * (Number(v.height) || 0);
+        if (!bestVideo || score > bestVideo.score) {
+          bestVideo = { url: v.url, score };
+        }
+      }
+    }
+    if (bestVideo) {
+      return {
+        kind: 'video',
+        url: bestVideo.url,
+        id: String(rec.pk || rec.code || rec.id || Date.now()),
+      };
+    }
+
+    // Otherwise highest-resolution image_versions2 candidate
+    const iv = rec.image_versions2?.__ref ? src.get(rec.image_versions2.__ref) : null;
+    const candRefs = iv?.candidates?.__refs || [];
+    let bestImg = null;
+    for (const ref of candRefs) {
+      const c = src.get(ref);
+      if (c && typeof c.url === 'string' && /^https?:\/\//i.test(c.url)) {
+        const score = (Number(c.width) || 0) * (Number(c.height) || 0);
+        if (!bestImg || score > bestImg.score) {
+          bestImg = { url: c.url, score };
+        }
+      }
+    }
+    if (bestImg) {
+      return {
+        kind: 'image',
+        url: bestImg.url,
+        id: String(rec.pk || rec.code || rec.id || Date.now()),
+      };
+    }
+    return null;
+  }
+
+  function extractFilenameToken(url) {
+    if (!url || typeof url !== 'string') return '';
+    try {
+      const p = new URL(url).pathname;
+      const seg = p.split('/').pop() || '';
+      return seg.split('?')[0];
+    } catch {
+      return '';
+    }
+  }
+
+  function resolveInstagramRelayMedia({ pk = '', shortcode = '', imgSrc = '', isVideoHint = false } = {}) {
+    const store = igRelayStore || findRelayEnvironment()?.getStore?.();
+    const src = store?.getSource?.();
+    const ids = src?.getRecordIDs?.();
+    if (!src || !ids?.length) return null;
+
+    const imgToken = extractFilenameToken(imgSrc);
+    let exactMatch = null;
+    let imgMatch = null;
+
+    for (const id of ids) {
+      const rec = src.get(id);
+      if (!rec || rec.__typename !== 'XDTMediaDict') continue;
+
+      const recPk = String(rec.pk || '');
+      const recId = String(rec.id || '');
+      const recCode = String(rec.code || '');
+
+      // 1. Direct match by pk (Stories / Reels / Posts) or shortcode (/p/<code>/ or /reel/<code>/)
+      if ((pk && (recPk === pk || recId.startsWith(`${pk}_`))) || (shortcode && recCode === shortcode)) {
+        // If carousel (carousel_media) AND we have an imgToken from the active slide, pick that exact slide!
+        const cmRefs = rec.carousel_media?.__refs || [];
+        if (cmRefs.length && imgToken) {
+          for (const cRef of cmRefs) {
+            const slide = src.get(cRef);
+            const iv = slide?.image_versions2?.__ref ? src.get(slide.image_versions2.__ref) : null;
+            const cands = iv?.candidates?.__refs || [];
+            if (cands.some((cr) => extractFilenameToken(src.get(cr)?.url) === imgToken)) {
+              const slideAsset = extractRelayMediaAsset(src, slide);
+              if (slideAsset) return slideAsset;
+            }
+          }
+        }
+        const asset = extractRelayMediaAsset(src, rec);
+        if (asset) {
+          exactMatch = asset;
+          break;
+        }
+      }
+
+      // 2. Match any XDTMediaDict / Carousel item whose image candidate matches the visible <img> filename token
+      if (!imgMatch && imgToken) {
+        const iv = rec.image_versions2?.__ref ? src.get(rec.image_versions2.__ref) : null;
+        const cands = iv?.candidates?.__refs || [];
+        if (cands.some((cr) => extractFilenameToken(src.get(cr)?.url) === imgToken)) {
+          const asset = extractRelayMediaAsset(src, rec);
+          if (asset && (!isVideoHint || asset.kind === 'video')) {
+            imgMatch = asset;
+          }
+        }
+      }
+    }
+
+    return exactMatch || imgMatch || null;
+  }
+
+  // Boot
+  tryConnectReStore();
+  if (CURRENT_PLATFORM === 'instagram') tryConnectInstagramRelay();
+  startObserver();
+})();
