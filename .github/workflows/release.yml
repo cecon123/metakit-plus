@@ -1,0 +1,125 @@
+name: Release Metakit+
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v2.1.0). Leave empty to use package.json version.'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & Publish Chrome Extension
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Setup Node.js (syntax verification)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build production extension (dist/)
+        run: bun run build
+
+      - name: Run self-check suite
+        run: bun test
+
+      - name: Determine release version & package zip
+        id: pkg
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ inputs.tag }}" ]]; then
+            TAG="${{ inputs.tag }}"
+          else
+            PKG_VER=$(node -p "require('./package.json').version")
+            TAG="v${PKG_VER}"
+          fi
+          ZIP_NAME="metakit-plus-${TAG}.zip"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "zip_name=${ZIP_NAME}" >> "$GITHUB_OUTPUT"
+
+          mkdir -p release-artifacts
+          (cd dist && zip -r -9 "../release-artifacts/${ZIP_NAME}" .)
+          (cd release-artifacts && sha256sum "${ZIP_NAME}" > SHA256SUMS.txt)
+          ls -lh release-artifacts/
+
+      - name: Generate Release Notes
+        run: |
+          TAG="${{ steps.pkg.outputs.tag }}"
+          ZIP_NAME="${{ steps.pkg.outputs.zip_name }}"
+          SHA=$(cut -d' ' -f1 release-artifacts/SHA256SUMS.txt)
+
+          cat > release-notes.md <<EOF
+          ## Metakit+ ${TAG}
+
+          Extension Chrome (Manifest V3) dành cho **Facebook, Messenger & Instagram** — khôi phục tin nhắn/media đã thu hồi (Cloud + E2EE + Instagram Direct) và tải ảnh, video HD, story, voice chuẩn định dạng gốc.
+
+          ---
+
+          ### Cài đặt nhanh (Không cần build)
+
+          1. Tải file **\`${ZIP_NAME}\`** ở mục **Assets** bên dưới và giải nén thành một thư mục (ví dụ: \`metakit-plus\`).
+          2. Mở Chrome / Edge / Brave / Cốc Cốc và truy cập **\`chrome://extensions/\`**.
+          3. Bật **Chế độ dành cho nhà phát triển (Developer mode)** ở góc trên bên phải.
+          4. Bấm **Tải tiện ích đã giải nén (Load unpacked)** → chọn thư mục vừa giải nén (thư mục chứa \`manifest.json\`).
+          5. Tải lại (F5) các tab **Facebook**, **Messenger** hoặc **Instagram** để bắt đầu sử dụng.
+
+          ---
+
+          ### Điểm nổi bật trong bản ${TAG}
+
+          - **Kiến trúc hiện đại**: Giao diện Popup & Vault viết bằng **React 19 + Vite (Bun)** cùng bộ icon **\`lucide-react\`** và biểu tượng **Metakit+** mới (Meta Infinity + \`+\`).
+          - **Khôi phục tin thu hồi tại chỗ (In-place)**:
+            - Hỗ trợ **Facebook Messenger** (cả Cloud \`FBBroker\` & mã hóa đầu cuối \`E2EE / WhatsApp\`) và **Instagram Direct** (\`Relay SlideMessage\`).
+            - Hiển thị nội dung gốc ngay trong bong bóng thu hồi, tự căn tương phản màu theo theme chat, ẩn các tin rỗng thu hồi trước khi cài.
+          - **Kho lưu trữ Vault chuẩn 1:1 Messenger**:
+            - Bố cục 3 cột (\`Đoạn chat\`, khung chat theo dòng thời gian, panel thông tin drill-down gom media theo tháng), Lightbox toàn màn hình có nền blur ambient + dải filmstrip.
+          - **Tải media chuẩn định dạng gốc & tên file dễ đọc**:
+            - **Story Facebook & Instagram** (Ảnh & Video HD có tiếng) ngay trên thanh góc trên phải cạnh \`🔇 ⏸ •••\`.
+            - **Tin nhắn thoại Messenger (kể cả E2EE)** ngay trong menu \`⋮\` → \`Tải xuống âm thanh\` (\`.m4a\`, \`.ogg\`, \`.mp3\`).
+            - **Ảnh/Video/Reels bài viết & bình luận** với nút kính mờ cố định góc (tự né nút gốc như loa \`🔊\` của Reels, ẩn khi cuộn), đặt tên tự động dạng \`<nền_tảng>_<loại>_<tác_giả>_YYYYMMDD-HHmmss\`.
+          - **100% cục bộ & riêng tư**: Toàn bộ dữ liệu lưu trong IndexedDB ngay trên máy bạn, không gửi dữ liệu ra máy chủ ngoài.
+
+          ---
+
+          ### Kiểm tra toàn vẹn (SHA-256)
+
+          \`\`\`text
+          ${SHA}  ${ZIP_NAME}
+          \`\`\`
+          EOF
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.pkg.outputs.tag }}"
+          ZIP_PATH="release-artifacts/${{ steps.pkg.outputs.zip_name }}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ZIP_PATH}" release-artifacts/SHA256SUMS.txt --clobber
+            gh release edit "${TAG}" --title "Metakit+ ${TAG}" --notes-file release-notes.md
+          else
+            gh release create "${TAG}" "${ZIP_PATH}" release-artifacts/SHA256SUMS.txt \
+              --title "Metakit+ ${TAG}" \
+              --notes-file release-notes.md \
+              --latest
+          fi

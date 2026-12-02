@@ -1,45 +1,72 @@
 # Metakit+
 
-Chrome Extension (Manifest V3) built with **React + Vite + `lucide-react` (Bun)** for **Facebook, Messenger & Instagram** — local-only unsent message & media vault plus native-styled media downloading.
+Chrome Extension (Manifest V3) dành cho **Facebook, Messenger & Instagram** — khôi phục tin nhắn/media đã thu hồi (Cloud + E2EE + Instagram Direct) và tải ảnh, video HD, story, voice chuẩn định dạng gốc.
 
-## Features
+Built with **React 19 + Vite + `lucide-react` (Bun)**.
 
-- **Unsent Message & Media Recovery (Facebook Messenger Cloud + E2EE & Instagram Direct)**
-  - Captures messages, edits, images, GIFs, stickers, videos, voice clips, files, and link previews locally in IndexedDB.
-  - Edits unsent Messenger bubbles **in-place** with automatic theme contrast detection.
-  - Hooks Meta Lightspeed `ReStore` (Facebook/Messenger) and Instagram Relay `SlideMessage` store.
-- **Full-Page Vault & Redesigned Popup (React + `lucide-react`)**
-  - Messenger-faithful 3-panel Vault (`Đoạn chat` sidebar, chronological chat view, drill-down media/files/links panel with month grouping, fullscreen ambient-blur filmstrip lightbox).
-  - Minimalist Popup with live search, direct jump links (`/messages/t/...`, `/messages/e2ee/t/...`, `/direct/t/...`), and Dark / Light / System themes.
-- **Native-Styled Media Downloader (Facebook & Instagram)**
-  - **Stories** (Photos & HD Videos with audio) via header toolbar icon.
-  - **Voice Messages** (including on-demand E2EE decryption) via native `⋮` menu item (`Tải xuống âm thanh`) with true format detection (`.m4a`, `.ogg`, `.mp3`).
-  - **Posts, Comments, Carousels, Photo Viewer & Reels** via subtle translucent glass corner icon / Photo Viewer toolbar button.
-  - Human-readable filenames (`fb_photo_<Author>_YYYYMMDD-HHmmss.jpg`, `ig_story_<username>_YYYYMMDD-HHmmss.mp4`, etc.).
+---
 
-## Build & Local Installation (Bun)
+## Tải xuống & Cài đặt (Khuyên dùng)
+
+Bạn không cần cài Node/Bun hay tự build — chỉ cần tải bản dựng sẵn mới nhất từ **GitHub Releases**:
+
+👉 **[Tải bản Release mới nhất (Metakit+)](https://github.com/cecon123/metakit-plus/releases/latest)**
+
+### Các bước cài đặt vào Chrome / Edge / Brave / Cốc Cốc
+
+1. Truy cập [trang Releases mới nhất](https://github.com/cecon123/metakit-plus/releases/latest) và tải file **`metakit-plus-v*.zip`** ở mục **Assets**.
+2. **Giải nén** file `.zip` ra một thư mục cố định trên máy (ví dụ: `~/Extensions/metakit-plus` hoặc `C:\Extensions\metakit-plus`) — không xóa thư mục này sau khi cài.
+3. Mở trình duyệt và vào **`chrome://extensions/`** (Edge: `edge://extensions/`, Brave: `brave://extensions/`).
+4. Bật công tắc **Developer mode (Chế độ dành cho nhà phát triển)** ở góc trên bên phải.
+5. Bấm **Load unpacked (Tải tiện ích đã giải nén)** và chọn thư mục vừa giải nén (bên trong có file `manifest.json`).
+6. Bấm **F5** tải lại các tab **Facebook**, **Messenger** hoặc **Instagram** đang mở để bắt đầu sử dụng.
+
+---
+
+## Tính năng chính
+
+- **Khôi phục tin nhắn & media đã thu hồi (Facebook Cloud, E2EE & Instagram Direct)**
+  - Bắt tin nhắn real-time trực tiếp từ Meta Lightspeed `ReStore` (Facebook/Messenger) và Instagram Relay Store (`SlideMessage`).
+  - Hỗ trợ đầy đủ chữ, lịch sử chỉnh sửa, ảnh, GIF, nhãn dán, video, tin nhắn thoại, tệp đính kèm và link xem trước (XMA).
+  - Hiển thị nội dung gốc **ngay trong bong bóng thu hồi** (in-place), tự động cân chỉnh độ tương phản màu theo theme chat.
+  - Tự động tải thêm lịch sử tin nhắn cũ không làm giật thanh cuộn.
+- **Popup & Kho lưu trữ toàn màn hình (Vault)**
+  - Giao diện Vault 3 cột mô phỏng 1:1 `facebook.com/messages/t`: danh sách `Đoạn chat`, khung chat nhóm bong bóng chuẩn Messenger, panel phải dạng drill-down gom media theo tháng (`Tháng 12`, `Tháng 11`...) và Lightbox toàn màn hình nền blur ambient + dải filmstrip.
+  - Popup tối giản kèm tìm nhanh, đường dẫn gốc (`/messages/t/...`, `/messages/e2ee/t/...`, `/direct/t/...`) và nút mở thẳng cuộc trò chuyện.
+  - Hỗ trợ giao diện Sáng / Tối / Theo hệ thống.
+- **Bộ tải Media đồng bộ UX/UI Facebook & Instagram**
+  - **Story (Facebook & Instagram)**: tải ảnh gốc & video HD có tiếng từ nút ngay thanh điều khiển trên cùng (`🔇 ⏸ •••`).
+  - **Tin nhắn thoại Messenger (cả Cloud & E2EE)**: thêm mục **`Tải xuống âm thanh`** chuẩn menu gốc trong `⋮`, tự giải mã E2EE và nhận diện đúng định dạng `.m4a`, `.ogg`, `.mp3`.
+  - **Bài viết, Bình luận, Photo Viewer & Reels**: nút kính mờ cố định góc (tự động né nút gốc như loa `🔊` của Reels, ẩn ngay khi cuộn), nút riêng trong thanh công cụ Photo Viewer Facebook.
+  - Tự động đặt tên file dễ đọc theo tác giả & thời gian (`ig_story_username_YYYYMMDD-HHmmss.mp4`, `fb_photo_Author_YYYYMMDD-HHmmss.jpg`).
+
+---
+
+## Tự build từ mã nguồn (Dành cho Developer)
+
+Yêu cầu [Bun](https://bun.sh/) (`>= 1.1`):
 
 ```bash
+git clone https://github.com/cecon123/metakit-plus.git
+cd metakit-plus
 bun install
 bun run build
 ```
 
-1. Open `chrome://extensions/` in Chrome (or any Chromium-based browser).
-2. Enable **Developer mode** (top right).
-3. Click **Load unpacked** and select the **`dist/`** directory.
+Sau khi build xong, vào `chrome://extensions/` → bật **Developer mode** → **Load unpacked** → chọn thư mục **`dist/`**.
 
-For development watch mode:
+- Chế độ watch khi phát triển: `bun run dev`
+- Chạy kiểm thử tự động: `bun test`
 
-```bash
-bun run dev
-```
+---
 
-## Self-Check
+## Quy trình Release tự động (GitHub Actions)
 
-```bash
-bun test
-```
+Mỗi khi push tag dạng `v*` (ví dụ `v2.1.0`) hoặc chạy thủ công từ tab **Actions → Release Metakit+**:
+- Workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) tự động cài dependencies bằng Bun, chạy `bun run build` và `bun test`, nén thư mục `dist/` thành `metakit-plus-<tag>.zip` kèm `SHA256SUMS.txt` và đăng bản phát hành lên mục **Releases**.
 
-## Privacy
+---
 
-All captured messages and media blobs are stored strictly **locally** in your browser's IndexedDB. Nothing is ever sent to any external server.
+## Quyền riêng tư
+
+Toàn bộ tin nhắn và media thu thập được lưu **100% cục bộ** trong IndexedDB trên trình duyệt của bạn. Extension không gửi bất kỳ dữ liệu nào lên máy chủ bên thứ ba.
