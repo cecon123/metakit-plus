@@ -369,22 +369,22 @@ button, input, select {
   user-select: none;
   border: 1px solid var(--fb-media-border);
 }
-.fb-e2ee-dot {
+.fb-platform-dot {
   position: absolute;
   right: -1px;
   bottom: -1px;
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: var(--fb-surface);
-  color: var(--fb-text-sec);
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1.5px solid var(--fb-surface);
+  border: 2px solid var(--fb-surface);
+  pointer-events: none;
 }
-.fb-e2ee-dot.ig-dot {
-  color: #E4405F;
+.fb-platform-dot.ig {
+  background: linear-gradient(135deg, #F58529 0%, #DD2A7B 55%, #8134AF 100%);
+  color: #FFFFFF;
 }
 
 /* ============================================================
@@ -1612,21 +1612,27 @@ body.fb-popup {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 4px 88px;
+  padding: 16px 96px;
+  overflow: hidden;
 }
 .lb-content {
+  width: 100%;
+  height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  max-width: 100%;
-  max-height: 100%;
+  overflow: hidden;
 }
 .lb-stage img,
 .lb-stage video {
   max-width: 100%;
   max-height: 100%;
+  width: auto;
+  height: auto;
+  border-radius: 6px;
   object-fit: contain;
   user-select: none;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
 }
 .lb-nav {
   position: absolute;
@@ -1646,8 +1652,8 @@ body.fb-popup {
 }
 .lb-nav:hover { background: rgba(78, 79, 80, 0.94); }
 .lb-nav:active { transform: translateY(-50%) scale(0.94); }
-.lb-nav.prev { left: 24px; }
-.lb-nav.next { right: 24px; }
+.lb-nav.prev { left: 20px; }
+.lb-nav.next { right: 20px; }
 .lb-nav:disabled { opacity: 0.18; pointer-events: none; }
 
 /* Bottom Thumbnail Filmstrip (matching Img 5 & 6) */
@@ -1691,7 +1697,8 @@ body.fb-popup {
 }
 
 /* --- Facebook-Native Instant Hover Tooltips ([data-tip]) --- */
-[data-tip] {
+/* Use :where() (0 specificity) so tooltips NEVER override position: absolute/fixed on positioned controls! */
+:where([data-tip]) {
   position: relative;
 }
 [data-tip]::after {

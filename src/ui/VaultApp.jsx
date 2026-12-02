@@ -748,8 +748,8 @@ export function VaultApp() {
                     name={t.name}
                     avatarUrl={t.avatarUrl}
                     seedKey={t.threadKey}
-                    isE2ee={t.transportKey === 'WhatsApp'}
                     platform={t.platform || 'facebook'}
+                    showPlatformBadge
                     size={56}
                   />
                   <div className="thread-info">
@@ -789,7 +789,6 @@ export function VaultApp() {
                   name={thread.name}
                   avatarUrl={thread.avatarUrl}
                   seedKey={thread.threadKey}
-                  isE2ee={isE2ee}
                   platform={platform}
                   size={40}
                 />
@@ -1071,7 +1070,6 @@ export function VaultApp() {
                   name={thread.name}
                   avatarUrl={thread.avatarUrl}
                   seedKey={thread.threadKey}
-                  isE2ee={isE2ee}
                   platform={platform}
                   size={80}
                 />

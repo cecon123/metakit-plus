@@ -257,8 +257,8 @@ export function PopupApp() {
                   name={threadName}
                   avatarUrl={avatarUrl}
                   seedKey={message.threadKey || message.senderId}
-                  isE2ee={isE2ee}
                   platform={platform}
+                  showPlatformBadge
                   size={44}
                 />
 

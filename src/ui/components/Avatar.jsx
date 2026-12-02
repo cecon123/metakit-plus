@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Lock, Instagram } from 'lucide-react';
+import { Instagram } from 'lucide-react';
 import { avatarColorForKey, initialsForName, isValidHttpUrl } from '../../shared/constants.js';
 
-export function Avatar({ name, avatarUrl, seedKey, isE2ee = false, platform = 'facebook', size = 48 }) {
+export function Avatar({ name, avatarUrl, seedKey, platform = 'facebook', size = 48, showPlatformBadge = false }) {
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
@@ -35,14 +35,9 @@ export function Avatar({ name, avatarUrl, seedKey, isE2ee = false, platform = 'f
         </div>
       )}
 
-      {size >= 36 && platform === 'instagram' && (
-        <span className="fb-e2ee-dot ig-dot" data-tip="Instagram Direct">
+      {showPlatformBadge && size >= 40 && platform === 'instagram' && (
+        <span className="fb-platform-dot ig" aria-label="Instagram Direct">
           <Instagram size={10} strokeWidth={2.4} />
-        </span>
-      )}
-      {size >= 36 && platform !== 'instagram' && isE2ee && (
-        <span className="fb-e2ee-dot" data-tip="Mã hóa đầu cuối (E2EE)">
-          <Lock size={10} strokeWidth={2.4} />
         </span>
       )}
     </div>
