@@ -56,14 +56,14 @@ bun run build
 Sau khi build xong, vào `chrome://extensions/` → bật **Developer mode** → **Load unpacked** → chọn thư mục **`dist/`**.
 
 - Chế độ watch khi phát triển: `bun run dev`
-- Chạy kiểm thử tự động: `bun test`
+- Chạy kiểm thử tự động: `bun run test`
 
 ---
 
 ## Quy trình Release tự động (GitHub Actions)
 
 Mỗi khi push tag dạng `v*` (ví dụ `v2.1.0`) hoặc chạy thủ công từ tab **Actions → Release Metakit+**:
-- Workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) tự động cài dependencies bằng Bun, chạy `bun run build` và `bun test`, nén thư mục `dist/` thành `metakit-plus-<tag>.zip` kèm `SHA256SUMS.txt` và đăng bản phát hành lên mục **Releases**.
+- Workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) tự động cài dependencies bằng Bun, chạy `bun run build` và `bun run test`, nén thư mục `dist/` thành `metakit-plus-<tag>.zip` kèm `SHA256SUMS.txt` và đăng bản phát hành lên mục **Releases**.
 
 ---
 

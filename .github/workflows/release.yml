@@ -40,7 +40,7 @@ jobs:
         run: bun run build
 
       - name: Run self-check suite
-        run: bun test
+        run: bun run test
 
       - name: Determine release version & package zip
         id: pkg

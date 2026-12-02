@@ -541,9 +541,16 @@ export function VaultApp() {
   }, [lightbox.open, closeLightbox]);
 
   useEffect(() => {
-    if (!lightbox.open || !filmstripRef.current) return;
-    const activeThumb = filmstripRef.current.querySelector('.lb-thumb.active');
-    if (activeThumb) activeThumb.scrollIntoView({ inline: 'center', behavior: 'smooth', block: 'nearest' });
+    const strip = filmstripRef.current;
+    if (!lightbox.open || !strip) return;
+    const activeThumb = strip.querySelector('.lb-thumb.active');
+    if (!activeThumb) return;
+    if (strip.scrollWidth <= strip.clientWidth) {
+      strip.scrollLeft = 0;
+      return;
+    }
+    const targetLeft = activeThumb.offsetLeft - strip.clientWidth / 2 + activeThumb.offsetWidth / 2;
+    strip.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
   }, [lightbox.open, lightbox.idx]);
 
   useEffect(() => () => revokeLightboxUrls(), [revokeLightboxUrls]);
