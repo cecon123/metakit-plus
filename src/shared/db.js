@@ -605,13 +605,21 @@ export async function getMessagesBatch(messageIds) {
   return results;
 }
 
+export function hasRecoveredContent(msg, atts = []) {
+  if (!msg) return false;
+  if (typeof msg.text === 'string' && msg.text.trim().length > 0) return true;
+  if (msg.hasAttachments) return true;
+  return Array.isArray(atts) && atts.length > 0;
+}
+
 export async function getStats() {
   const db = await openDB();
   const tx = db.transaction(['messages', 'attachments', 'media_blobs', 'threads'], 'readonly');
   const totalMessages = await reqToPromise(tx.objectStore('messages').count());
-  const unsentCount = await reqToPromise(
-    tx.objectStore('messages').index('isUnsent').count(IDBKeyRange.only(1))
+  const allUnsent = await reqToPromise(
+    tx.objectStore('messages').index('isUnsent').getAll(IDBKeyRange.only(1))
   );
+  const unsentCount = allUnsent.filter((m) => hasRecoveredContent(m)).length;
   const totalAttachments = await reqToPromise(tx.objectStore('attachments').count());
   const totalThreads = await reqToPromise(tx.objectStore('threads').count());
 
@@ -686,6 +694,8 @@ export async function queryMessages({
     if (onlyEdited && !(m.editHistory && m.editHistory.length > 0)) continue;
 
     const atts = attsByMsg.get(m.messageId) || [];
+    // Never surface pre-install empty unsent tombstones (no text & no attachments) in Popup/query lists
+    if (m.isUnsent && !hasRecoveredContent(m, atts)) continue;
     if (category) {
       const hasCat = atts.some((a) => a.category === category);
       if (!hasCat) continue;
@@ -757,8 +767,9 @@ export async function queryMessages({
       };
       threadCounts.set(m.threadKey, cur);
     }
+    const mAttsForCount = attsByMsg.get(m.messageId) || [];
     cur.count++;
-    if (m.isUnsent) cur.unsent++;
+    if (m.isUnsent && hasRecoveredContent(m, mAttsForCount)) cur.unsent++;
     if (m.editHistory?.length) cur.edited++;
     if (m.transportKey && !cur.transportKey) cur.transportKey = m.transportKey;
     if (m.platform && cur.platform === 'facebook' && m.platform !== 'facebook') cur.platform = m.platform;
@@ -881,9 +892,10 @@ export async function getThreadTimeline(
     if (!m.isOutgoing && m.senderId && m.senderId !== '0' && !isSystemNoticeText(m.text)) {
       otherSenderIds.add(m.senderId);
     }
-    if (m.isUnsent) totalUnsentCount++;
-
     const atts = attsByMsg.get(m.messageId) || [];
+    const isRecoveredUnsent = Boolean(m.isUnsent && hasRecoveredContent(m, atts));
+    if (isRecoveredUnsent) totalUnsentCount++;
+
     for (const a of atts) {
       if (a.category === 'image' || a.category === 'gif' || a.category === 'video' || a.category === 'sticker') {
         mediaAtts.push({ att: a, message: m });
@@ -894,7 +906,7 @@ export async function getThreadTimeline(
       }
     }
 
-    if (onlyUnsent && !m.isUnsent) continue;
+    if (onlyUnsent && !isRecoveredUnsent) continue;
     if (onlyEdited && !(m.editHistory && m.editHistory.length > 0)) continue;
 
     const sender = contactsMap.get(m.senderId) || null;
@@ -909,7 +921,7 @@ export async function getThreadTimeline(
       if (!hay.includes(q)) continue;
     }
 
-    if (m.isUnsent) unsentIndices.push(items.length);
+    if (isRecoveredUnsent) unsentIndices.push(items.length);
     items.push({ message: m, attachments: atts, sender });
   }
 

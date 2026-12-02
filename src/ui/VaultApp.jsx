@@ -462,7 +462,7 @@ export function VaultApp() {
   }, [threads, threadFilter, threadSearch]);
 
   const unsentMessages = useMemo(
-    () => (timeline?.items || []).filter((x) => x.message.isUnsent),
+    () => (timeline?.items || []).filter((x) => x.message.isUnsent && (Boolean(x.message.text?.trim()) || x.attachments?.length > 0)),
     [timeline]
   );
 
