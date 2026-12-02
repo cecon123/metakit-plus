@@ -117,6 +117,15 @@
   padding: 0;
 }
 
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
 body {
   font-family: var(--fb-font);
   background: var(--fb-wash);
@@ -125,6 +134,25 @@ body {
   line-height: 1.3333;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+#root {
+  width: 100%;
+  height: 100%;
+}
+
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+@keyframes spin360 {
+  to { transform: rotate(360deg); }
+}
+.spinning svg {
+  animation: spin360 720ms linear infinite;
 }
 
 button, input, select {
@@ -180,6 +208,7 @@ button, input, select {
   color: var(--fb-accent);
 }
 .fb-icon-btn.sm { width: 28px; height: 28px; }
+.fb-icon-btn.sm-32 { width: 32px; height: 32px; }
 
 .fb-btn {
   display: inline-flex;
@@ -217,10 +246,31 @@ button, input, select {
   color: var(--fb-text);
   border-radius: 999px;
   padding: 7px 12px;
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 600;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   transition: background-color 140ms ease, color 140ms ease, transform 120ms var(--ease-out);
+}
+.fb-pill-tab.sm {
+  padding: 5px 11px;
+  font-size: 13px;
+}
+.tab-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--fb-unsent-tint);
+  color: var(--fb-unsent-text);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
 }
 @media (hover: hover) and (pointer: fine) {
   .fb-pill-tab:hover { background: var(--fb-hover); }
@@ -288,6 +338,20 @@ button, input, select {
 .fb-switch input:checked + .fb-slider { background: var(--fb-accent); }
 .fb-switch input:checked + .fb-slider::before { transform: translateX(20px); }
 
+.fb-switch.sm {
+  width: 36px;
+  height: 20px;
+}
+.fb-switch.sm .fb-slider::before {
+  width: 14px;
+  height: 14px;
+  left: 3px;
+  top: 3px;
+}
+.fb-switch.sm input:checked + .fb-slider::before {
+  transform: translateX(16px);
+}
+
 /* Avatars */
 .fb-avatar-wrap {
   position: relative;
@@ -324,45 +388,70 @@ button, input, select {
 }
 
 /* ============================================================
-   EXTENSION POPUP — Metakit+ Messenger Dropdown (380px)
+   EXTENSION POPUP — Clean Native Meta / Messenger Dropdown (380px)
    ============================================================ */
 
 body.fb-popup {
   width: 380px;
-  max-height: 580px;
+  height: auto;
+  max-height: 560px;
   background: var(--fb-surface);
+  overflow: hidden;
+}
+
+.popup-shell {
+  width: 380px;
+  max-height: 560px;
   display: flex;
   flex-direction: column;
+  background: var(--fb-surface);
   overflow: hidden;
 }
 
 .popup-head {
   position: relative;
   z-index: 10;
-  padding: 14px 16px 8px;
+  padding: 12px 14px 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
 }
-.popup-brand {
+.popup-brand-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  gap: 9px;
+}
+.popup-logo {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: block;
+  flex-shrink: 0;
+}
+.popup-brand-text {
+  display: flex;
+  align-items: center;
   gap: 7px;
 }
 .popup-title {
-  font-size: 23px;
+  font-size: 17px;
   font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 28px;
+  letter-spacing: -0.015em;
+  line-height: 22px;
 }
-.popup-brand-tag {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--fb-pill-active-fg);
-  background: var(--fb-pill-active-bg);
-  padding: 2px 6px;
-  border-radius: 999px;
+.popup-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.popup-live-dot.on {
+  background: var(--fb-positive);
+  box-shadow: 0 0 0 2px rgba(63, 187, 70, 0.22);
+}
+.popup-live-dot.off {
+  background: var(--fb-text-muted);
 }
 .popup-head-actions {
   display: flex;
@@ -370,24 +459,42 @@ body.fb-popup {
   gap: 6px;
 }
 
-.popup-status {
-  padding: 2px 16px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.popup-status-row {
+.popup-toolbar {
+  padding: 0 14px 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 12.5px;
-  color: var(--fb-text-sec);
-  font-variant-numeric: tabular-nums;
+  gap: 8px;
+  border-bottom: 1px solid var(--fb-divider);
 }
-.popup-status-row strong { color: var(--fb-text); font-weight: 600; }
-.popup-status-row .unsent-num { color: var(--fb-unsent-text); font-weight: 700; }
+.popup-mini-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 126px;
+  flex-shrink: 0;
+}
+.popup-mini-search-ic {
+  position: absolute;
+  left: 9px;
+  color: var(--fb-text-muted);
+  pointer-events: none;
+}
+.popup-mini-search input {
+  width: 100%;
+  height: 28px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--fb-input-bg);
+  color: var(--fb-text);
+  padding: 0 10px 0 27px;
+  font-size: 12.5px;
+  outline: none;
+}
+.popup-mini-search input::placeholder { color: var(--fb-text-muted); }
+
 .popup-quota-track {
-  height: 3px;
+  height: 4px;
   border-radius: 999px;
   background: var(--fb-input-bg);
   overflow: hidden;
@@ -399,23 +506,18 @@ body.fb-popup {
   transition: width 220ms var(--ease-out);
 }
 
-.popup-controls {
-  padding: 0 16px 10px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  border-bottom: 1px solid var(--fb-divider);
-}
 .popup-link-btn {
   border: 0;
   background: transparent;
   color: var(--fb-link);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   padding: 5px 8px;
   border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   transition: background-color 130ms ease, transform 120ms var(--ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
@@ -430,14 +532,14 @@ body.fb-popup {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-height: 220px;
-  max-height: 380px;
+  min-height: 210px;
+  max-height: 390px;
 }
 
 .popup-row {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 10px;
   padding: 8px;
   border-radius: 10px;
   cursor: pointer;
@@ -461,7 +563,7 @@ body.fb-popup {
   gap: 6px;
 }
 .popup-breadcrumb {
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--fb-text);
   overflow: hidden;
@@ -469,8 +571,8 @@ body.fb-popup {
   white-space: nowrap;
 }
 .popup-time {
-  font-size: 12px;
-  color: var(--fb-text-sec);
+  font-size: 11.5px;
+  color: var(--fb-text-muted);
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
 }
@@ -480,11 +582,18 @@ body.fb-popup {
   display: flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
+}
+.popup-snippet.has-text { color: var(--fb-text); }
+.popup-snippet .unsent-ic { color: var(--fb-unsent-text); flex-shrink: 0; }
+.popup-att-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.popup-snippet.has-text { color: var(--fb-text); }
 .popup-path-bar {
   display: flex;
   align-items: center;
@@ -492,22 +601,23 @@ body.fb-popup {
   margin-top: 2px;
 }
 .popup-path {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--fb-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   flex: 1;
   min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 .popup-jump-btn {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   border: 0;
   background: transparent;
   color: var(--fb-link);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   padding: 2px 6px;
   border-radius: 5px;
@@ -520,8 +630,8 @@ body.fb-popup {
 }
 
 .popup-thumb {
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   border-radius: 8px;
   object-fit: cover;
   flex-shrink: 0;
@@ -530,12 +640,37 @@ body.fb-popup {
 }
 
 .popup-foot {
-  padding: 9px 16px;
+  padding: 8px 14px;
   border-top: 1px solid var(--fb-divider);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+.popup-foot-storage {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--fb-text-sec);
+}
+.foot-dot { color: var(--fb-text-muted); }
+.popup-subtle-btn {
+  border: 0;
+  background: transparent;
+  color: var(--fb-text-sec);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 5px;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .popup-subtle-btn:hover {
+    color: var(--fb-text);
+    background: var(--fb-hover);
+  }
 }
 
 /* ============================================================
@@ -546,8 +681,8 @@ body.fb-popup {
   display: flex;
   gap: 12px;
   padding: 12px;
-  height: 100vh;
-  width: 100vw;
+  height: 100%;
+  width: 100%;
   overflow: hidden;
   background: var(--fb-wash);
 }
@@ -1359,10 +1494,57 @@ body.fb-popup {
 }
 .setting-row input[type="number"] { width: 88px; text-align: right; font-variant-numeric: tabular-nums; }
 
-/* --- Exact Facebook Messenger Media Viewer Lightbox (Img 5 & 6: ambient blur + bottom filmstrip!) --- */
+.audio-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px 6px;
+  font-size: 11.5px;
+  color: var(--fb-text-sec);
+  font-variant-numeric: tabular-nums;
+}
+
+.right-menu-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.info-card {
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--fb-input-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.info-card-label {
+  font-size: 11.5px;
+  color: var(--fb-text-sec);
+  font-weight: 600;
+}
+.info-card-val {
+  font-size: 13.5px;
+  word-break: break-all;
+  font-variant-numeric: tabular-nums;
+}
+
+.fb-empty.compact {
+  padding: 24px 16px;
+}
+.empty-ic {
+  color: var(--fb-text-muted);
+  opacity: 0.72;
+}
+
+/* --- Exact Facebook Messenger Media Viewer Lightbox (Ambient Blur + Bottom Filmstrip, ZERO Left Clip!) --- */
 .fb-lightbox {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
   background: #000000;
   display: flex;
   flex-direction: column;
@@ -1391,12 +1573,13 @@ body.fb-popup {
 .lb-bar {
   position: relative;
   z-index: 2;
-  height: 56px;
-  padding: 0 16px;
+  height: 64px;
+  padding: 0 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-shrink: 0;
 }
 .lb-bar-left,
 .lb-bar-right {
@@ -1417,7 +1600,7 @@ body.fb-popup {
   cursor: pointer;
   transition: background-color 130ms ease, transform 110ms var(--ease-out);
 }
-.lb-circle-btn:hover { background: rgba(78, 79, 80, 0.92); }
+.lb-circle-btn:hover { background: rgba(78, 79, 80, 0.94); }
 .lb-circle-btn:active { transform: scale(0.94); }
 
 .lb-stage {
@@ -1425,10 +1608,18 @@ body.fb-popup {
   z-index: 1;
   flex: 1;
   min-height: 0;
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 4px 76px;
+  padding: 4px 88px;
+}
+.lb-content {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
 }
 .lb-stage img,
 .lb-stage video {
@@ -1455,8 +1646,8 @@ body.fb-popup {
 }
 .lb-nav:hover { background: rgba(78, 79, 80, 0.94); }
 .lb-nav:active { transform: translateY(-50%) scale(0.94); }
-.lb-nav.prev { left: 16px; }
-.lb-nav.next { right: 16px; }
+.lb-nav.prev { left: 24px; }
+.lb-nav.next { right: 24px; }
 .lb-nav:disabled { opacity: 0.18; pointer-events: none; }
 
 /* Bottom Thumbnail Filmstrip (matching Img 5 & 6) */
@@ -1535,6 +1726,12 @@ body.fb-popup {
   right: calc(100% + 8px);
   transform: translateY(-50%) translateX(2px) scale(0.96);
 }
+[data-tip][data-tip-pos="bottom-start"]::after {
+  bottom: auto;
+  top: calc(100% + 8px);
+  left: 0;
+  transform: translateY(-2px) scale(0.96);
+}
 [data-tip][data-tip-pos="bottom-end"]::after {
   bottom: auto;
   top: calc(100% + 8px);
@@ -1558,6 +1755,8 @@ body.fb-popup {
     opacity: 1;
     transform: translateY(-50%) translateX(0) scale(1);
   }
+  [data-tip][data-tip-pos="bottom-start"]:hover::after,
+  [data-tip][data-tip-pos="bottom-start"]:focus-visible::after,
   [data-tip][data-tip-pos="bottom-end"]:hover::after,
   [data-tip][data-tip-pos="bottom-end"]:focus-visible::after {
     opacity: 1;

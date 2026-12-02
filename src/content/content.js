@@ -238,15 +238,16 @@
   }
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
+  // Crisp Lucide-precision SVG glyphs for in-page Facebook & Instagram overlays
   const INLINE_ICONS = {
-    undo: '<path fill="currentColor" d="M12.5 5a7.5 7.5 0 0 0-6.23 3.31L4.5 6.54a.65.65 0 0 0-1.1.46V12h5a.65.65 0 0 0 .46-1.1l-1.36-1.36A5.5 5.5 0 1 1 12.5 18a5.47 5.47 0 0 1-4.1-1.84 1 1 0 1 0-1.5 1.32A7.5 7.5 0 1 0 12.5 5Z"/>',
-    copy: '<path fill="currentColor" d="M8 3a3 3 0 0 0-3 3v9a1 1 0 1 0 2 0V6a1 1 0 0 1 1-1h7a1 1 0 1 0 0-2H8Zm2 4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-8Z"/>',
-    check: '<path fill="currentColor" d="M9.55 18.2a1.3 1.3 0 0 1-.92-.38l-4.5-4.5a1.3 1.3 0 1 1 1.84-1.84l3.58 3.58 8.48-8.48a1.3 1.3 0 1 1 1.84 1.84l-9.4 9.4a1.3 1.3 0 0 1-.92.38Z"/>',
-    vault: '<path fill="currentColor" d="M14 4a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 1 1-2 0V6.41l-7.29 7.3a1 1 0 1 1-1.42-1.42L17.59 5H15a1 1 0 0 1-1-1ZM5 5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a1 1 0 1 0-2 0v5H5V7h5a1 1 0 1 0 0-2H5Z"/>',
-    download: '<path fill="currentColor" d="M12 3a1.35 1.35 0 0 1 1.35 1.35v8.2l2.6-2.6a1.35 1.35 0 1 1 1.9 1.9l-4.9 4.9a1.35 1.35 0 0 1-1.9 0l-4.9-4.9a1.35 1.35 0 1 1 1.9-1.9l2.6 2.6v-8.2A1.35 1.35 0 0 1 12 3ZM5 18.35A1.35 1.35 0 0 1 6.35 17h11.3a1.35 1.35 0 1 1 0 2.7H6.35A1.35 1.35 0 0 1 5 18.35Z"/>',
-    downloadIg: '<path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4.5 19.5h15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
-    file: '<path fill="currentColor" d="M6.5 2A2.5 2.5 0 0 0 4 4.5v15A2.5 2.5 0 0 0 6.5 22h11a2.5 2.5 0 0 0 2.5-2.5V8.8a2 2 0 0 0-.59-1.42l-4.79-4.79A2 2 0 0 0 13.2 2H6.5ZM14 4.5l3.5 3.5H15a1 1 0 0 1-1-1V4.5Z"/>',
-    audio: '<path fill="currentColor" d="M12 3a3.5 3.5 0 0 0-3.5 3.5v5a3.5 3.5 0 1 0 7 0v-5A3.5 3.5 0 0 0 12 3Zm-6.5 8.5a1 1 0 1 0-2 0 8.5 8.5 0 0 0 7.5 8.44V22a1 1 0 1 0 2 0v-2.06a8.5 8.5 0 0 0 7.5-8.44 1 1 0 1 0-2 0 6.5 6.5 0 1 1-13 0Z"/>',
+    undo: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 3v5h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    check: '<path d="M20 6 9 17l-5-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
+    vault: '<path d="M15 3h6v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 14 21 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="7 10 12 15 17 10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" x2="12" y1="15" y2="3" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+    downloadIg: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="7 10 12 15 17 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" x2="12" y1="15" y2="3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 2v4a2 2 0 0 0 2 2h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    audio: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M19 10v2a7 7 0 0 1-14 0v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" x2="12" y1="19" y2="22" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
   };
 
   function makeSvg(name, size = 13) {
@@ -1035,12 +1036,79 @@
     return 'm4a';
   }
 
+  function fmtCompactDate(ts = Date.now()) {
+    const d = new Date(ts);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  }
+
+  function cleanAuthorSlug(raw) {
+    if (!raw || typeof raw !== 'string') return '';
+    return raw
+      .normalize('NFC')
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, '')
+      .replace(/\s+/g, '_')
+      .replace(/^[_.-]+|[_.-]+$/g, '')
+      .slice(0, 32);
+  }
+
+  function buildReadableBaseName(prefix, author, fallbackLabel = '') {
+    const slug = cleanAuthorSlug(author) || cleanAuthorSlug(fallbackLabel);
+    const stamp = fmtCompactDate();
+    return slug ? `${prefix}_${slug}_${stamp}` : `${prefix}_${stamp}`;
+  }
+
+  function extractAuthorFromScope(el) {
+    if (!el) return '';
+    if (IS_INSTAGRAM) {
+      const scope = el.closest?.('article, [role="dialog"], section') || document;
+      // 1. Header username link inside article/dialog
+      const headerLink = scope.querySelector('header a[href^="/"], a[role="link"][href^="/"]');
+      if (headerLink) {
+        const txt = (headerLink.textContent || '').trim();
+        if (txt && txt.length <= 35 && !/^(Xem thêm|More|Theo dõi|Follow|Thích|Like)$/i.test(txt)) {
+          return txt;
+        }
+        const m = /^\/([a-zA-Z0-9._]{2,30})\/?/.exec(headerLink.getAttribute('href') || '');
+        if (m && !/^(p|reel|reels|stories|explore|direct)$/i.test(m[1])) return m[1];
+      }
+      // 2. Active story or profile URL fallback
+      const pathM = /^\/(?:stories\/)?([a-zA-Z0-9._]{2,30})\b/.exec(location.pathname);
+      if (pathM && !/^(p|reel|reels|stories|explore|direct|highlights)$/i.test(pathM[1])) return pathM[1];
+      return '';
+    }
+
+    // Facebook: check enclosing article / modal / photo viewer right panel
+    const scope = el.closest?.('[role="article"], [role="dialog"]') || document;
+    const candidates = scope.querySelectorAll('h2 a, h3 a, h4 a, strong a, a[role="link"] strong, a[role="link"] span');
+    for (const c of candidates) {
+      const txt = (c.textContent || '').trim();
+      if (txt.length >= 2 && txt.length <= 42 && !/^(Xem thêm|Bình luận|Chia sẻ|Thích|Trả lời|Ảnh này nằm trong)/i.test(txt)) {
+        return txt;
+      }
+    }
+    return '';
+  }
+
+  function extractActiveMessengerChatName() {
+    const h = document.querySelector('[role="main"] h1, [role="main"] h2, [role="banner"] h2, [aria-label*="Cuộc trò chuyện"] h2');
+    const txt = (h?.textContent || '').trim();
+    return txt && txt.length <= 42 ? txt : '';
+  }
+
   async function downloadVoiceFromElement(voiceEl) {
     if (!voiceEl) return false;
     const fbid = voiceEl.getAttribute('data-fbus-voice-fbid') || '';
     const url = voiceEl.getAttribute('data-fbus-voice-url') || '';
     const mime = voiceEl.getAttribute('data-fbus-voice-mime') || 'audio/mp4';
-    const fname = voiceEl.getAttribute('data-fbus-voice-name') || `messenger_voice_${fbid || Date.now()}`;
+    const rawName = voiceEl.getAttribute('data-fbus-voice-name') || '';
+    const chatAuthor = extractActiveMessengerChatName();
+    // Avoid ugly random hashes like "audioclip-179623..." or "mv9P_NKkF..." -> always prefer readable chat name + date!
+    const isReadableOrig = rawName && !/^(audioclip[-_]\d+|mv[A-Za-z0-9_-]{12,})/i.test(rawName);
+    const fname = isReadableOrig
+      ? rawName
+      : buildReadableBaseName(IS_INSTAGRAM ? 'ig_voice' : 'fb_voice', chatAuthor);
 
     // 1. Direct Cloud/URL download
     if (url && /^https?:\/\//i.test(url)) {
@@ -1378,7 +1446,7 @@
         const igInfo = IS_INSTAGRAM ? extractIgStoryInfoFromUrl() : null;
         const author = igInfo?.author || getActiveStoryAuthor(bar.parentElement?.parentElement || storyRoot);
         const prefix = IS_INSTAGRAM ? 'ig_story' : 'fb_story';
-        const baseName = `${prefix}_${author}_${media.id}`;
+        const baseName = buildReadableBaseName(prefix, author);
         const ext = media.kind === 'video' ? 'mp4' : 'jpg';
         return downloadRemoteMedia(media.url, baseName, ext, media.kind === 'video' ? 'video/mp4' : '');
       });
@@ -1471,8 +1539,8 @@
         if (!img) return false;
         const url = img.currentSrc || img.src;
         if (!url) return false;
-        const fbidMatch = /fbid=(\d+)/.exec(location.search);
-        const name = fbidMatch ? `fb_photo_${fbidMatch[1]}` : `fb_photo_${Date.now()}`;
+        const author = extractAuthorFromScope(document.querySelector('[role="complementary"]') || document.body);
+        const name = buildReadableBaseName('fb_photo', author);
         return downloadRemoteMedia(url, name, 'jpg', '');
       });
     });
@@ -1625,11 +1693,11 @@
       let ok = false;
       try {
         const prefix = IS_INSTAGRAM ? 'ig' : 'fb';
+        const author = extractAuthorFromScope(t.el);
         if (t.kind === 'voice') {
           ok = await downloadVoiceFromElement(t.el);
         } else if (t.kind === 'video') {
           let vidUrl = t.url;
-          let vidId = t.id || '';
           if (IS_INSTAGRAM && (!vidUrl || !/^https?:\/\//i.test(vidUrl))) {
             const scope = t.el.closest?.('article, [role="dialog"], section') || document.body;
             const info = findActiveInstagramPostMedia(scope);
@@ -1638,13 +1706,10 @@
               imgSrc: info.imgSrc,
               isVideoHint: true,
             });
-            if (resolved?.url) {
-              vidUrl = resolved.url;
-              vidId = resolved.id || info.shortcode || '';
-            }
+            if (resolved?.url) vidUrl = resolved.url;
           }
           if (vidUrl) {
-            ok = await downloadRemoteMedia(vidUrl, `${prefix}_video_${vidId || Date.now()}`, 'mp4', 'video/mp4');
+            ok = await downloadRemoteMedia(vidUrl, buildReadableBaseName(`${prefix}_video`, author), 'mp4', 'video/mp4');
           }
         } else if (t.kind === 'image') {
           let imgUrl = t.url;
@@ -1654,7 +1719,7 @@
             const resolved = await resolveIgMediaViaMain({ shortcode, imgSrc: t.url, isVideoHint: false });
             if (resolved?.url && resolved.kind === 'image') imgUrl = resolved.url;
           }
-          ok = await downloadRemoteMedia(imgUrl, `${prefix}_photo_${Date.now()}`, 'jpg', '');
+          ok = await downloadRemoteMedia(imgUrl, buildReadableBaseName(`${prefix}_photo`, author), 'jpg', '');
         }
       } catch {}
 
@@ -1719,10 +1784,31 @@
     return { left, top, right, bottom, width, height };
   }
 
+  function getTrueMediaBox(el) {
+    if (!el || !el.isConnected) return null;
+    const raw = el.getBoundingClientRect();
+    let left = raw.left;
+    let top = raw.top;
+    let right = raw.right;
+    let bottom = raw.bottom;
+    const linkTile = el.closest?.('a[href]');
+    if (linkTile) {
+      const lr = linkTile.getBoundingClientRect();
+      if (lr.width > 40 && lr.height > 40) {
+        left = Math.max(left, lr.left);
+        top = Math.max(top, lr.top);
+        right = Math.min(right, lr.right);
+        bottom = Math.min(bottom, lr.bottom);
+      }
+    }
+    return { left, top, right, bottom };
+  }
+
   function positionFloatPill(target) {
     if (!floatPill || !target?.el?.isConnected) return;
-    const r = getVisibleMediaRect(target.el);
-    if (!r) {
+    const vis = getVisibleMediaRect(target.el);
+    const box = getTrueMediaBox(target.el);
+    if (!vis || !box) {
       hideFloatPillNow();
       return;
     }
@@ -1731,32 +1817,36 @@
     let x;
     let y;
 
+    // Anchor strictly to the media's TRUE corner (NEVER clamp an off-screen corner into the middle of the media!)
     if (IS_INSTAGRAM) {
-      // Instagram: consistent bottom-left corner (exact mirror of IG's bottom-right 🔇 button; never covers top-left author avatar or top-right •••!)
-      // Exception: full-screen /reels/ page has caption at bottom-left, so place cleanly at top-left there.
       if (location.pathname.startsWith('/reels')) {
-        x = Math.min(r.right - pillSize - pad, Math.max(pad, r.left + pad));
-        y = Math.max(r.top + pad, 16);
+        x = box.left + pad;
+        y = box.top + pad;
         floatPill.classList.add('tip-left', 'tip-bottom');
       } else {
-        x = Math.min(r.right - pillSize - pad, Math.max(pad, r.left + pad));
-        y = Math.min(window.innerHeight - pillSize - pad, Math.max(r.top + pad, r.bottom - pillSize - pad));
+        x = box.left + pad;
+        y = box.bottom - pillSize - pad;
         floatPill.classList.add('tip-left');
         floatPill.classList.remove('tip-bottom');
       }
     } else if (target.kind === 'video') {
-      // Facebook Video / Reels: top-left corner (clear of top-right ⋮ / 🔍 and full-width bottom scrubber bar)
-      x = Math.min(r.right - pillSize - pad, Math.max(pad, r.left + pad));
-      y = Math.max(r.top + pad, 66);
+      x = box.left + pad;
+      y = box.top + pad;
       floatPill.classList.add('tip-left', 'tip-bottom');
     } else {
-      // Facebook Photos (Feed / Comment / Modal): bottom-right corner
-      x = Math.min(window.innerWidth - pillSize - pad, Math.max(r.left + pad, r.right - pillSize - pad));
-      y = Math.min(window.innerHeight - pillSize - pad, Math.max(r.top + pad, r.bottom - pillSize - pad));
+      x = box.right - pillSize - pad;
+      y = box.bottom - pillSize - pad;
       floatPill.classList.remove('tip-left', 'tip-bottom');
     }
 
-    if (x < r.left - 4 || x + pillSize > r.right + 4 || y < r.top - 4 || y + pillSize > r.bottom + 4) {
+    // Only show if that true corner is genuinely visible inside the viewport & scroll clip container
+    const minTop = IS_INSTAGRAM ? 4 : 60;
+    if (
+      x < vis.left + 2 ||
+      x + pillSize > vis.right - 2 ||
+      y < Math.max(vis.top + 2, minTop) ||
+      y + pillSize > vis.bottom - 2
+    ) {
       hideFloatPillNow();
       return;
     }
@@ -1886,13 +1976,27 @@
 
   let pointerRaf = null;
   let lastPointerPos = null;
+  let scrollCooldownUntil = 0;
+
+  function forceHideOnScroll() {
+    scrollCooldownUntil = Date.now() + 260;
+    floatPointerOverPill = false;
+    clearTimeout(floatHideTimer);
+    if (floatPill) {
+      floatPill.classList.remove('visible');
+      floatPill.style.transform = 'translate3d(-9999px, -9999px, 0) scale(0.94)';
+    }
+    floatTarget = null;
+  }
+
   document.addEventListener('pointermove', (ev) => {
     if (!cachedSettings.showMediaDownloadButtons || floatPointerOverPill) return;
+    if (Date.now() < scrollCooldownUntil) return;
     lastPointerPos = { x: ev.clientX, y: ev.clientY };
     if (pointerRaf) return;
     pointerRaf = requestAnimationFrame(() => {
       pointerRaf = null;
-      if (!lastPointerPos || floatPointerOverPill) return;
+      if (!lastPointerPos || floatPointerOverPill || Date.now() < scrollCooldownUntil) return;
       const hit = detectMediaUnderPointer(lastPointerPos.x, lastPointerPos.y);
       if (hit) {
         clearTimeout(floatHideTimer);
@@ -1911,11 +2015,9 @@
     });
   }, { passive: true });
 
-  window.addEventListener('scroll', () => {
-    if (floatTarget && floatPill?.classList.contains('visible')) {
-      positionFloatPill(floatTarget);
-    }
-  }, { passive: true, capture: true });
+  // Immediately hide & cooldown on scroll/wheel so buttons NEVER jump or drift during scroll!
+  window.addEventListener('scroll', forceHideOnScroll, { passive: true, capture: true });
+  window.addEventListener('wheel', forceHideOnScroll, { passive: true, capture: true });
 
   function attachToolbarDownloadButtons() {
     if (!cachedSettings.showMediaDownloadButtons) return;

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Metakit+",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Lưu tin nhắn & media tự động, xem tin nhắn đã thu hồi, tải Voice, Story, Ảnh & Video cho Facebook, Messenger và Instagram.",
   "permissions": [
     "storage",

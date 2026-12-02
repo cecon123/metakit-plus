@@ -30,7 +30,7 @@ import { buildCandidateUrls } from '../src/background/media-queue.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-// 1. Manifest & file integrity check
+// 1. Manifest & file integrity check (validates built dist/ if present + root source)
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
 assert.equal(manifest.manifest_version, 3);
 assert.ok(fs.existsSync(path.join(root, manifest.background.service_worker)));
@@ -44,7 +44,16 @@ for (const cs of manifest.content_scripts) {
   }
 }
 
-// 2. Syntax check all JS files
+const distManifestPath = path.join(root, 'dist', 'manifest.json');
+if (fs.existsSync(distManifestPath)) {
+  const distManifest = JSON.parse(fs.readFileSync(distManifestPath, 'utf8'));
+  assert.equal(distManifest.name, 'Metakit+');
+  assert.ok(fs.existsSync(path.join(root, 'dist', distManifest.background.service_worker)), 'Missing built service worker in dist/');
+  assert.ok(fs.existsSync(path.join(root, 'dist', distManifest.action.default_popup)), 'Missing built popup in dist/');
+  assert.ok(fs.existsSync(path.join(root, 'dist', 'src/ui/vault.html')), 'Missing built vault in dist/');
+}
+
+// 2. Syntax check core JS files
 const jsFiles = [
   'src/shared/constants.js',
   'src/shared/db.js',
@@ -52,12 +61,9 @@ const jsFiles = [
   'src/background/service-worker.js',
   'src/content/inject.js',
   'src/content/content.js',
-  'src/ui/icons.js',
-  'src/ui/popup.js',
-  'src/ui/vault.js',
 ];
 for (const f of jsFiles) {
-  execFileSync(process.execPath, ['--check', path.join(root, f)]);
+  execFileSync('node', ['--check', path.join(root, f)]);
 }
 
 // 3. Attachment classification across all Messenger types

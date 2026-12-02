@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <!-- Signature Meta Blue squircle gradient -->
+    <linearGradient id="bgGrad" x1="10" y1="6" x2="118" y2="122" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1EA1FF"/>
+      <stop offset="46%" stop-color="#0866FF"/>
+      <stop offset="100%" stop-color="#0044C4"/>
+    </linearGradient>
+    <radialGradient id="topSheen" cx="28%" cy="14%" r="68%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <!-- Smooth continuous white-ice gradient (zero seams) -->
+    <linearGradient id="loopGrad" x1="22" y1="42" x2="106" y2="92" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="50%" stop-color="#E6F2FF"/>
+      <stop offset="100%" stop-color="#D7EBFF"/>
+    </linearGradient>
+    <!-- Soft shadow for depth -->
+    <filter id="softShadow" x="-16%" y="-16%" width="132%" height="132%">
+      <feDropShadow dx="0" dy="3.5" stdDeviation="3.5" flood-color="#002266" flood-opacity="0.32"/>
+    </filter>
+    <!-- Subtle crossover depth shadow -->
+    <filter id="overShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.4" flood-color="#00308F" flood-opacity="0.36"/>
+    </filter>
+    <!-- Soft mask to feather only the center crossover bridge -->
+    <linearGradient id="overAlpha" x1="44" y1="46" x2="84" y2="86" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="22%" stop-color="#FFFFFF" stop-opacity="1"/>
+      <stop offset="78%" stop-color="#FFFFFF" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Modern Squircle Base -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bgGrad)"/>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#topSheen)"/>
+  <rect x="5" y="5" width="118" height="118" rx="27" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="2"/>
+
+  <!-- Meta Continuous Infinity Loop -->
+  <g filter="url(#softShadow)">
+    <path
+      d="M 25 74
+         C 25 53, 39 43, 50 50
+         C 59 56, 67 74, 77 83
+         C 87 91, 101 84, 101 68
+         C 101 51, 87 43, 76 51
+         C 66 59, 58 75, 49 83
+         C 39 92, 25 87, 25 74 Z"
+      fill="none"
+      stroke="url(#loopGrad)"
+      stroke-width="11.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+    <!-- Seamless feathered crossover highlight (top-left -> bottom-right) -->
+    <path
+      d="M 44 48 C 52 48, 58 56, 64 66 C 70 76, 76 85, 84 86"
+      fill="none"
+      stroke="url(#overAlpha)"
+      stroke-width="11.6"
+      stroke-linecap="round"
+      filter="url(#overShadow)"
+    />
+  </g>
+
+  <!-- Crisp Modern Plus "+" -->
+  <g filter="url(#softShadow)">
+    <path
+      d="M 96 19 V 39 M 86 29 H 106"
+      fill="none"
+      stroke="#FFFFFF"
+      stroke-width="6.6"
+      stroke-linecap="round"
+    />
+  </g>
+</svg>

@@ -3,46 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <title>Metakit+</title>
-  <link rel="stylesheet" href="styles.css">
 </head>
 <body class="fb-popup">
-  <header class="popup-head">
-    <h1 class="popup-title">Metakit+</h1>
-    <div class="popup-head-actions">
-      <button class="fb-icon-btn" id="btnFetchNow" data-tip="Tải thêm tin nhắn cũ" data-tip-pos="bottom" aria-label="Tải thêm tin nhắn cũ"></button>
-      <button class="fb-icon-btn" id="btnOpenVaultTop" data-tip="Mở Vault toàn màn hình" data-tip-pos="bottom" aria-label="Mở Vault toàn màn hình"></button>
-      <label class="fb-switch" data-tip="Bật / Tắt tự động lưu" data-tip-pos="bottom-end">
-        <input type="checkbox" id="toggleEnabled" checked>
-        <span class="fb-slider"></span>
-      </label>
-    </div>
-  </header>
-
-  <section class="popup-status">
-    <div class="popup-status-row">
-      <span id="statusMetrics">Đang tải...</span>
-      <span id="quotaText">0 B / 500 MB</span>
-    </div>
-    <div class="popup-quota-track">
-      <div class="popup-quota-fill" id="quotaFill"></div>
-    </div>
-  </section>
-
-  <div class="popup-controls">
-    <div class="fb-pill-tabs" id="popupTabs">
-      <button class="fb-pill-tab active" data-mode="unsent">Đã thu hồi</button>
-      <button class="fb-pill-tab" data-mode="recent">Gần đây</button>
-    </div>
-    <button class="popup-link-btn" id="btnPrune" title="Dọn cache media tin thường, giữ nguyên tin đã thu hồi">Dọn cache</button>
-  </div>
-
-  <div class="popup-list" id="recentList"></div>
-
-  <footer class="popup-foot">
-    <span id="statusState" style="font-size:12.5px;color:var(--fb-text-sec)">Đang hoạt động</span>
-    <button class="popup-link-btn" id="btnOpenVault">Mở Vault</button>
-  </footer>
-
-  <script type="module" src="popup.js"></script>
+  <div id="root"></div>
+  <script type="module" src="./popup-main.jsx"></script>
 </body>
 </html>
