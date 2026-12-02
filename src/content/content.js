@@ -1804,6 +1804,28 @@
     return { left, top, right, bottom };
   }
 
+  // If our target corner overlaps a native FB/IG overlay button (e.g. Reels top-left 🔊 Volume or IG bottom-left 👤 Tag),
+  // slide cleanly right beside it with an 8px gap instead of stacking on top of it!
+  function avoidNativeButtonCollision(x, y, pillSize, box, alignLeft) {
+    const cx = x + pillSize / 2;
+    const cy = y + pillSize / 2;
+    const els = document.elementsFromPoint(cx, cy);
+    for (const el of els) {
+      if (el.id === 'metakit-dl-portal') continue;
+      const nativeBtn = el.closest?.('[role="button"], button');
+      if (!nativeBtn) continue;
+      const br = nativeBtn.getBoundingClientRect();
+      // Only treat compact corner icon buttons (18px..56px) as collision targets, never full-frame video click overlays!
+      if (br.width < 18 || br.width > 56 || br.height < 18 || br.height > 56) continue;
+      const nextX = alignLeft ? br.right + 8 : br.left - pillSize - 8;
+      const nextY = br.top + (br.height - pillSize) / 2;
+      if (nextX >= box.left + 4 && nextX + pillSize <= box.right - 4) {
+        return { x: nextX, y: nextY };
+      }
+    }
+    return { x, y };
+  }
+
   function positionFloatPill(target) {
     if (!floatPill || !target?.el?.isConnected) return;
     const vis = getVisibleMediaRect(target.el);
@@ -1816,9 +1838,11 @@
     const pad = 12;
     let x;
     let y;
+    let alignLeft = false;
 
     // Anchor strictly to the media's TRUE corner (NEVER clamp an off-screen corner into the middle of the media!)
     if (IS_INSTAGRAM) {
+      alignLeft = true;
       if (location.pathname.startsWith('/reels')) {
         x = box.left + pad;
         y = box.top + pad;
@@ -1830,6 +1854,7 @@
         floatPill.classList.remove('tip-bottom');
       }
     } else if (target.kind === 'video') {
+      alignLeft = true;
       x = box.left + pad;
       y = box.top + pad;
       floatPill.classList.add('tip-left', 'tip-bottom');
@@ -1838,6 +1863,10 @@
       y = box.bottom - pillSize - pad;
       floatPill.classList.remove('tip-left', 'tip-bottom');
     }
+
+    const nudged = avoidNativeButtonCollision(x, y, pillSize, box, alignLeft);
+    x = nudged.x;
+    y = nudged.y;
 
     // Only show if that true corner is genuinely visible inside the viewport & scroll clip container
     const minTop = IS_INSTAGRAM ? 4 : 60;
