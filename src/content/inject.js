@@ -40,11 +40,14 @@
     } catch {}
   }
 
-  // --- 0. Privacy Network Interceptors (Block Seen / Block Typing / Anonymous Story) ---
+  // --- 0. Privacy Network & E2EE Worker Interceptors (Block Seen / Block Typing / Anonymous Story) ---
   // Runs at document_start with ZERO extra permissions; passes through 100% untouched when all 3 flags are false.
-  const SEEN_HTTP_RE = /change_read_status|mark_thread_as_read|MercuryMarkRead|LSSetThreadRead|PolarisDirectMarkAsSeen|DirectMarkAsSeen|direct_v2\/threads\/[^/]+\/items\/[^/]+\/seen|MarkThreadRead|MarkReadMutation|mark_as_seen/i;
-  const TYPING_HTTP_RE = /\/ajax\/messaging\/typ\.php|send_typing|DirectTypingIndicator|LSIndicateActivity|TypingIndicatorMutation|indicate_activity/i;
-  const STORY_SEEN_HTTP_RE = /storiesUpdateSeenState|StoriesUpdateSeenState|PolarisStoriesV3SeenMutation|StoriesV3Seen|stories\/reel\/seen|story_seen|view_seen_at|useStoriesUpdateSeenStateMutation/i;
+  const SEEN_HTTP_RE = /change_read_status|mark_thread_as_read|MercuryMarkRead|LSSetThreadRead|PolarisDirectMarkAsSeen|DirectMarkAsSeen|useIGDMarkThreadAsReadMutation|useIGDMarkThreadAsReadValidationMutation|MarkThreadAsRead|direct_v2\/threads\/[^/]+\/items\/[^/]+\/seen|MarkThreadRead|MarkReadMutation|mark_as_seen|mark_visual_item_seen/i;
+  const TYPING_HTTP_RE = /\/ajax\/messaging\/typ\.php|send_typing|DirectTypingIndicator|LSIndicateActivity|TypingIndicatorMutation|indicate_activity|sendChatState/i;
+  const STORY_SEEN_HTTP_RE = /storiesUpdateSeenState|StoriesUpdateSeenState|storiesUpdateStorySeenReceiptsLastSeenTime|PolarisStoriesV3SeenMutation|StoriesV3Seen|stories\/reel\/seen|story_seen|view_seen_at|useStoriesUpdateSeenStateMutation/i;
+
+  const privacyStats = { httpBlocked: 0, wsBlocked: 0, mawBlocked: 0, portBlocked: 0 };
+  try { window.__metakitPrivacyStats = privacyStats; } catch {}
 
   function shouldBlockHttpRequest(urlStr, bodyStr) {
     if (!settings.blockSeen && !settings.blockTyping && !settings.anonymousStory) return false;
@@ -52,6 +55,20 @@
     if (settings.blockSeen && SEEN_HTTP_RE.test(hay)) return true;
     if (settings.blockTyping && TYPING_HTTP_RE.test(hay)) return true;
     if (settings.anonymousStory && STORY_SEEN_HTTP_RE.test(hay)) return true;
+    return false;
+  }
+
+  function isBlockedMawRpc(name, arg) {
+    if (!settings.blockSeen && !settings.blockTyping) return false;
+    const n = String(name || '');
+    const subType = arg && typeof arg === 'object' ? String(arg.type || '') : '';
+    const target = subType ? `${n}:${subType}` : n;
+    if (settings.blockTyping && /sendChatStateFromComposer|sendChatState|sendTyping|TypingState|indicateActivity/i.test(target)) {
+      return true;
+    }
+    if (settings.blockSeen && /wmiMessengerMarkThreadRead|markThreadRead|markThreadAsRead|sendReadReceipt|sendReceipt|markAsRead|markRead/i.test(target)) {
+      return true;
+    }
     return false;
   }
 
@@ -81,6 +98,7 @@
           const url = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : '');
           const bodyStr = bodyToCheckString(init?.body);
           if (shouldBlockHttpRequest(url, bodyStr)) {
+            privacyStats.httpBlocked++;
             return Promise.resolve(
               new Response(JSON.stringify({ data: {}, status: 'ok' }), {
                 status: 200,
@@ -104,6 +122,7 @@
   XMLHttpRequest.prototype.send = function (body) {
     try {
       if ((settings.blockSeen || settings.blockTyping || settings.anonymousStory) && shouldBlockHttpRequest(this.__mkUrl || '', bodyToCheckString(body))) {
+        privacyStats.httpBlocked++;
         Object.defineProperty(this, 'readyState', { value: 4, configurable: true });
         Object.defineProperty(this, 'status', { value: 200, configurable: true });
         Object.defineProperty(this, 'responseText', { value: '{"data":{},"status":"ok"}', configurable: true });
@@ -124,6 +143,7 @@
     navigator.sendBeacon = function (url, data) {
       try {
         if ((settings.blockSeen || settings.blockTyping || settings.anonymousStory) && shouldBlockHttpRequest(String(url || ''), bodyToCheckString(data))) {
+          privacyStats.httpBlocked++;
           return true;
         }
       } catch {}
@@ -131,11 +151,12 @@
     };
   }
 
-  // Hook WebSocket.prototype.send for Messenger & IG MQTT read-receipt / typing frames
+  // Hook WebSocket.prototype.send for Messenger Cloud & IG Direct MQTT read-receipt / typing frames
   const wsDecoder = new TextDecoder('utf-8', { fatal: false });
   const origWsSend = WebSocket.prototype.send;
-  const WS_SEEN_RE = /"label"\s*:\s*"21"|mark_thread_read|mark_read|thread_mark_read|read_receipt|"mark_as_seen"|\/mark_thread|last_read_watermark/i;
-  const WS_TYPING_RE = /"label"\s*:\s*"49"|\/typing|"is_typing"|indicate_activity|"typing_state"|send_typing/i;
+  const WS_SEEN_RE = /"label"\s*:\s*"21"|last_read_watermark_ts|"action"\s*:\s*"mark_seen"|"action"\s*:\s*"mark_visual_item_seen"|mark_thread_read|mark_read|thread_mark_read|read_receipt|"mark_as_seen"|\/mark_thread/i;
+  const WS_TYPING_RE = /"action"\s*:\s*"indicate_activity"|indicate_activity|"is_typing"|"queue_name"\s*:\s*"typing_|"label"\s*:\s*"49"|\/typing|"typing_state"|send_typing/i;
+  const WS_SEND_MSG_GUARD_RE = /"action"\s*:\s*"send_item"|"label"\s*:\s*"46"|"send_type"\s*:/i;
   WebSocket.prototype.send = function (data) {
     try {
       if (settings.blockSeen || settings.blockTyping) {
@@ -147,12 +168,14 @@
         } else if (ArrayBuffer.isView(data)) {
           if (data.byteLength <= 16384) text = wsDecoder.decode(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
         }
-        if (text) {
-          // Only drop explicit read-receipt / typing MQTT publishes; NEVER drop message sends or sync frames!
-          if (settings.blockSeen && WS_SEEN_RE.test(text) && !/send_message|send_item|"label"\s*:\s*"46"/i.test(text)) {
+        if (text && !WS_SEND_MSG_GUARD_RE.test(text)) {
+          // Only drop explicit read-receipt / typing MQTT publishes; NEVER drop real message sends!
+          if (settings.blockSeen && WS_SEEN_RE.test(text)) {
+            privacyStats.wsBlocked++;
             return;
           }
           if (settings.blockTyping && WS_TYPING_RE.test(text)) {
+            privacyStats.wsBlocked++;
             return;
           }
         }
@@ -160,6 +183,103 @@
     } catch {}
     return origWsSend.apply(this, arguments);
   };
+
+  // Hook MessagePort.prototype.postMessage & Worker.prototype.postMessage for Messenger E2EE (MAWMainV4WebWorkerBundle)
+  // Live-verified: E2EE typing ("sendChatStateFromComposer") & read receipts travel as JSON request batches over MessagePort!
+  function filterWorkerBridgePayload(msg) {
+    if (!msg || (!settings.blockSeen && !settings.blockTyping)) return { drop: false, msg };
+    if (Array.isArray(msg)) {
+      let removed = 0;
+      const kept = [];
+      for (const item of msg) {
+        if (item && item.type === 'request' && item.content && isBlockedMawRpc(item.content.name, item.content.arg)) {
+          removed++;
+          continue;
+        }
+        kept.push(item);
+      }
+      if (removed > 0) {
+        privacyStats.portBlocked += removed;
+        return kept.length ? { drop: false, msg: kept } : { drop: true, msg: null };
+      }
+      return { drop: false, msg };
+    }
+    if (typeof msg === 'object' && msg.type === 'request' && msg.content && isBlockedMawRpc(msg.content.name, msg.content.arg)) {
+      privacyStats.portBlocked++;
+      return { drop: true, msg: null };
+    }
+    return { drop: false, msg };
+  }
+
+  if (typeof MessagePort !== 'undefined' && typeof MessagePort.prototype.postMessage === 'function') {
+    const origPortPost = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function (message, transfer) {
+      try {
+        if (settings.blockSeen || settings.blockTyping) {
+          const res = filterWorkerBridgePayload(message);
+          if (res.drop) return;
+          if (res.msg !== message) {
+            return transfer !== undefined ? origPortPost.call(this, res.msg, transfer) : origPortPost.call(this, res.msg);
+          }
+        }
+      } catch {}
+      return origPortPost.apply(this, arguments);
+    };
+  }
+
+  if (typeof Worker !== 'undefined' && typeof Worker.prototype.postMessage === 'function') {
+    const origWorkerPost = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message, transfer) {
+      try {
+        if (settings.blockSeen || settings.blockTyping) {
+          const res = filterWorkerBridgePayload(message);
+          if (res.drop) return;
+          if (res.msg !== message) {
+            return transfer !== undefined ? origWorkerPost.call(this, res.msg, transfer) : origWorkerPost.call(this, res.msg);
+          }
+        }
+      } catch {}
+      return origWorkerPost.apply(this, arguments);
+    };
+  }
+
+  // Direct MAWBridge hook (resolves fireAndForget / sendAndReceive cleanly with instant ack so MAWTimedBridge never warns)
+  let mawBridgeHooked = false;
+  function tryHookMawBridge() {
+    if (mawBridgeHooked || CURRENT_PLATFORM !== 'facebook') return;
+    try {
+      if (typeof window.require !== 'function') return;
+      const mawMod = window.require('MAWBridge');
+      const bridge = mawMod?.getBridge?.();
+      if (!bridge || typeof bridge.fireAndForget !== 'function') return;
+      if (bridge.__metakitHooked) {
+        mawBridgeHooked = true;
+        return;
+      }
+      const origFaf = bridge.fireAndForget;
+      bridge.fireAndForget = function (ns, name, arg, silent, callbacks, opts) {
+        if (isBlockedMawRpc(name, arg)) {
+          privacyStats.mawBlocked++;
+          try { callbacks?.onAck?.({ ok: true }); } catch {}
+          return Promise.resolve();
+        }
+        return origFaf.apply(this, arguments);
+      };
+      if (typeof bridge.sendAndReceive === 'function') {
+        const origSar = bridge.sendAndReceive;
+        bridge.sendAndReceive = function (ns, name, arg, silent, callbacks, opts) {
+          if (isBlockedMawRpc(name, arg)) {
+            privacyStats.mawBlocked++;
+            try { callbacks?.onAck?.({ ok: true }); } catch {}
+            return Promise.resolve(undefined);
+          }
+          return origSar.apply(this, arguments);
+        };
+      }
+      bridge.__metakitHooked = true;
+      mawBridgeHooked = true;
+    } catch {}
+  }
 
   // --- 1. Bounded URL.createObjectURL hook for E2EE decrypted media blobs ---
   const MAX_BLOB_CACHE = 300;
@@ -758,12 +878,14 @@
     try { db.tables.contacts?.subscribe(handleContactEvent, undefined, undefined); } catch {}
 
     await scanAllReStoreTables();
+    tryHookMawBridge();
     scheduleFiberScan();
   }
 
   let initAttempts = 0;
   function tryConnectReStore() {
     initAttempts++;
+    tryHookMawBridge();
     try {
       if (typeof window.require === 'function') {
         const mod = window.require('LSDatabaseSingleton');
@@ -2010,6 +2132,7 @@
     } else if (ev.data.type === 'SYNC_SETTINGS' && ev.data.settings) {
       Object.assign(settings, ev.data.settings);
       persistPrivacyMirror();
+      if (settings.blockSeen || settings.blockTyping) tryHookMawBridge();
       if (settings.autoFetchEnabled) scheduleFiberScan();
     } else if (ev.data.type === 'TRIGGER_FETCH_MORE') {
       if (CURRENT_PLATFORM === 'instagram') {

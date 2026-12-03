@@ -206,11 +206,11 @@ export function PopupApp() {
       {/* Compact 1-row Privacy Quick Toggles */}
       <div className="popup-privacy-strip">
         {[
-          { key: 'blockSeen', label: 'Seen', tip: 'Chặn Đã xem (Messenger & IG)', Icon: EyeOff },
-          { key: 'blockTyping', label: 'Typing', tip: 'Ẩn trạng thái Đang nhập...', Icon: MessageSquareOff },
-          { key: 'anonymousStory', label: 'Story', tip: 'Xem Story ẩn danh', Icon: CircleDashed },
-          { key: 'privacyBlur', label: 'Blur', tip: 'Làm mờ riêng tư (Alt+B)', Icon: Shield },
-        ].map(({ key, label, tip, Icon }) => {
+          { key: 'blockSeen', label: 'Seen', tip: 'Chặn Đã xem (FB & IG)', pos: 'bottom-start', Icon: EyeOff },
+          { key: 'blockTyping', label: 'Typing', tip: 'Ẩn Đang nhập...', pos: 'bottom', Icon: MessageSquareOff },
+          { key: 'anonymousStory', label: 'Story', tip: 'Xem Story ẩn danh', pos: 'bottom', Icon: CircleDashed },
+          { key: 'privacyBlur', label: 'Blur', tip: 'Làm mờ chat (Alt+B)', pos: 'bottom-end', Icon: Shield },
+        ].map(({ key, label, tip, pos, Icon }) => {
           const active = Boolean(settings[key]);
           return (
             <button
@@ -219,7 +219,7 @@ export function PopupApp() {
               className={`privacy-pill ${active ? 'active' : ''}`}
               onClick={() => togglePrivacyFlag(key)}
               data-tip={tip}
-              data-tip-pos="bottom"
+              data-tip-pos={pos}
               aria-pressed={active}
             >
               <Icon size={13} strokeWidth={2.1} />
@@ -369,7 +369,8 @@ export function PopupApp() {
             className="popup-subtle-btn"
             onClick={handlePrune}
             disabled={pruning}
-            data-tip="Xóa cache media tin thường, giữ tin thu hồi"
+            data-tip="Xóa cache media thường, giữ tin thu hồi"
+            data-tip-pos="top-start"
           >
             {pruning ? 'Đang dọn...' : 'Dọn cache'}
           </button>

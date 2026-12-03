@@ -462,7 +462,7 @@ body.fb-popup {
 
 .popup-head {
   position: relative;
-  z-index: 10;
+  z-index: 30;
   padding: 12px 14px 10px;
   display: flex;
   align-items: center;
@@ -512,6 +512,8 @@ body.fb-popup {
 }
 
 .popup-privacy-strip {
+  position: relative;
+  z-index: 25;
   padding: 0 14px 8px;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -548,6 +550,8 @@ body.fb-popup {
 }
 
 .popup-toolbar {
+  position: relative;
+  z-index: 10;
   padding: 0 14px 10px;
   display: flex;
   align-items: center;
@@ -734,6 +738,8 @@ body.fb-popup {
 }
 
 .popup-foot {
+  position: relative;
+  z-index: 25;
   padding: 8px 14px;
   border-top: 1px solid var(--fb-divider);
   display: flex;
@@ -1887,7 +1893,24 @@ body.fb-popup {
   right: 0;
   transform: translateY(-2px) scale(0.96);
 }
+[data-tip][data-tip-pos="top-start"]::after {
+  bottom: calc(100% + 8px);
+  top: auto;
+  left: 0;
+  transform: translateY(2px) scale(0.96);
+}
+[data-tip][data-tip-pos="top-end"]::after {
+  bottom: calc(100% + 8px);
+  top: auto;
+  left: auto;
+  right: 0;
+  transform: translateY(2px) scale(0.96);
+}
 @media (hover: hover) and (pointer: fine) {
+  [data-tip]:hover,
+  [data-tip]:focus-visible {
+    z-index: 60;
+  }
   [data-tip]:hover::after,
   [data-tip]:focus-visible::after {
     opacity: 1;
@@ -1906,7 +1929,11 @@ body.fb-popup {
   [data-tip][data-tip-pos="bottom-start"]:hover::after,
   [data-tip][data-tip-pos="bottom-start"]:focus-visible::after,
   [data-tip][data-tip-pos="bottom-end"]:hover::after,
-  [data-tip][data-tip-pos="bottom-end"]:focus-visible::after {
+  [data-tip][data-tip-pos="bottom-end"]:focus-visible::after,
+  [data-tip][data-tip-pos="top-start"]:hover::after,
+  [data-tip][data-tip-pos="top-start"]:focus-visible::after,
+  [data-tip][data-tip-pos="top-end"]:hover::after,
+  [data-tip][data-tip-pos="top-end"]:focus-visible::after {
     opacity: 1;
     transform: translateY(0) scale(1);
   }

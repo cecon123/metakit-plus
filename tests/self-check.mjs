@@ -290,4 +290,14 @@ assert.equal(new TextDecoder().decode(parsedZip[0].data), '{"app":"Metakit+","ms
 assert.equal(parsedZip[1].name, 'blobs/ảnh_01.bin');
 assert.deepEqual(Array.from(parsedZip[1].data), Array.from(sampleBin));
 
+// 16. Verify live-captured 2026 Privacy Suite patterns exist in inject.js
+const injectSrc = fs.readFileSync(new URL('../src/content/inject.js', import.meta.url), 'utf8');
+assert.ok(injectSrc.includes('useIGDMarkThreadAsReadMutation'), 'Must block IG Direct GraphQL read receipt');
+assert.ok(injectSrc.includes('PolarisStoriesV3SeenMutation'), 'Must block IG Story seen mutation');
+assert.ok(injectSrc.includes('storiesUpdateStorySeenReceiptsLastSeenTime'), 'Must block FB Story seen receipt mutation');
+assert.ok(injectSrc.includes('sendChatStateFromComposer'), 'Must block Messenger E2EE typing RPC');
+assert.ok(injectSrc.includes('wmiMessengerMarkThreadRead'), 'Must block Messenger E2EE read receipt RPC');
+assert.ok(injectSrc.includes('MessagePort.prototype.postMessage'), 'Must intercept E2EE Worker MessagePort bridge');
+assert.ok(injectSrc.includes('tryHookMawBridge'), 'Must hook MAWBridge.getBridge() cleanly');
+
 console.log('ALL SELF-CHECKS PASSED ✓');
