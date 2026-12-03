@@ -5,6 +5,7 @@ import {
   formatBytes,
   formatDuration,
   formatTimestamp,
+  getAttachmentFallbackUrl,
   getMeaningfulEditHistory,
   isRenderableAttachment,
 } from './constants.js';
@@ -86,12 +87,14 @@ export async function buildConversationHtml({ thread, items }) {
 
     for (const att of visibleAtts) {
       const cat = att.category || 'file';
+      const fallbackUrl = getAttachmentFallbackUrl(att);
+      const urlHtml = fallbackUrl ? ` · <a class="xma-link" href="${escHtml(fallbackUrl)}" target="_blank" rel="noopener noreferrer">Mở URL gốc ↗</a>` : '';
       if (cat === 'image' || cat === 'gif' || cat === 'sticker') {
         const media = await resolveDataUri(att.blobKey);
         if (media?.uri) {
           parts.push(`<div class="media"><img class="${cat === 'sticker' ? 'sticker' : 'photo'}" src="${media.uri}" alt="${escHtml(att.filename || cat)}" loading="lazy" /></div>`);
         } else {
-          parts.push(`<div class="file-card">🖼 ${escHtml(att.filename || 'Hình ảnh')} · Chưa có bản lưu cục bộ</div>`);
+          parts.push(`<div class="file-card">🖼 ${escHtml(att.filename || 'Hình ảnh')} · Chưa có bản lưu cục bộ${urlHtml}</div>`);
         }
       } else if (cat === 'audio') {
         const media = await resolveDataUri(att.blobKey);
@@ -99,7 +102,7 @@ export async function buildConversationHtml({ thread, items }) {
         if (media?.uri) {
           parts.push(`<div class="audio-card"><audio controls src="${media.uri}"></audio><div class="sub">Tin nhắn thoại${escHtml(dur)} · ${escHtml(formatBytes(media.size))}</div></div>`);
         } else {
-          parts.push(`<div class="file-card">🎙 Tin nhắn thoại${escHtml(dur)}</div>`);
+          parts.push(`<div class="file-card">🎙 Tin nhắn thoại${escHtml(dur)}${urlHtml}</div>`);
         }
       } else if (cat === 'video') {
         const vid = await resolveDataUri(att.blobKey, MAX_INLINE_VIDEO_BYTES);
@@ -107,9 +110,9 @@ export async function buildConversationHtml({ thread, items }) {
         if (vid?.uri) {
           parts.push(`<div class="media"><video controls preload="metadata" ${poster?.uri ? `poster="${poster.uri}"` : ''} src="${vid.uri}"></video></div>`);
         } else if (poster?.uri) {
-          parts.push(`<div class="media"><img class="photo" src="${poster.uri}" alt="Video" /><div class="sub" style="padding:6px 10px">Video: ${escHtml(att.filename || 'clip.mp4')} (${escHtml(formatBytes(att.filesize))})</div></div>`);
+          parts.push(`<div class="media"><img class="photo" src="${poster.uri}" alt="Video" /><div class="sub" style="padding:6px 10px">Video: ${escHtml(att.filename || 'clip.mp4')} (${escHtml(formatBytes(att.filesize))})${urlHtml}</div></div>`);
         } else {
-          parts.push(`<div class="file-card">🎬 ${escHtml(att.filename || 'Video')} (${escHtml(formatBytes(att.filesize))})</div>`);
+          parts.push(`<div class="file-card">🎬 ${escHtml(att.filename || 'Video')} (${escHtml(formatBytes(att.filesize))})${urlHtml}</div>`);
         }
       } else if (cat === 'xma') {
         const img = await resolveDataUri(att.blobKey || att.previewBlobKey);
@@ -118,7 +121,7 @@ export async function buildConversationHtml({ thread, items }) {
           `<div class="xma">${img?.uri ? `<img class="photo" src="${img.uri}" alt="" loading="lazy" />` : ''}<div class="xma-body">${att.titleText ? `<div class="xma-title">${escHtml(att.titleText)}</div>` : ''}${att.subtitleText ? `<div class="sub">${escHtml(att.subtitleText)}</div>` : ''}${safeUrl ? `<a class="xma-link" href="${escHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escHtml(safeUrl)}</a>` : ''}</div></div>`
         );
       } else {
-        parts.push(`<div class="file-card">📄 ${escHtml(att.filename || 'Tệp đính kèm')}${att.filesize ? ` · ${escHtml(formatBytes(att.filesize))}` : ''}</div>`);
+        parts.push(`<div class="file-card">📄 ${escHtml(att.filename || 'Tệp đính kèm')}${att.filesize ? ` · ${escHtml(formatBytes(att.filesize))}` : ''}${urlHtml}</div>`);
       }
     }
 

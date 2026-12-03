@@ -610,10 +610,52 @@
     anchor.appendChild(host);
   }
 
+  function getAttachmentFallbackUrl(att) {
+    if (!att || typeof att !== 'object') return '';
+    const list = att.category === 'xma'
+      ? [att.actionUrl, att.previewUrl, att.imageUrl, att.previewUrlFallback]
+      : [att.playableUrl, att.playableUrlFallback, att.previewUrl, att.previewUrlFallback, att.imageUrl, att.actionUrl];
+    for (const u of list) {
+      if (typeof u === 'string' && /^https?:\/\//i.test(u.trim())) return u.trim();
+    }
+    return '';
+  }
+
+  function appendFallbackFileRow(box, att, cat, fallbackUrl) {
+    const row = document.createElement('div');
+    row.className = 'file-row';
+    const meta = document.createElement('div');
+    meta.className = 'file-meta';
+    const nm = document.createElement('div');
+    nm.className = 'file-name';
+    nm.textContent = att.filename || `[${cat.toUpperCase()}]`;
+    const sub = document.createElement('div');
+    sub.className = 'file-sub';
+    sub.textContent =
+      att.blobStatus === 'skipped_large'
+        ? `Vượt quá giới hạn tải tự động (${fmtBytes(att.filesize)})`
+        : `Chưa có bản lưu cục bộ ${fmtBytes(att.filesize) ? `(${fmtBytes(att.filesize)})` : ''}`;
+    meta.appendChild(nm);
+    meta.appendChild(sub);
+    if (fallbackUrl) {
+      const a = document.createElement('a');
+      a.className = 'xma-link';
+      a.href = fallbackUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = 'Mở / tải từ URL gốc ↗';
+      meta.appendChild(a);
+    }
+    row.appendChild(meta);
+    box.appendChild(row);
+  }
+
   async function renderAttachmentInto(box, att, urls) {
     const cat = att.category || 'other';
+    const fallbackUrl = getAttachmentFallbackUrl(att);
 
     if (cat === 'xma') {
+      let xmaImgShown = false;
       if (att.blobKey) {
         const res = await fetchBlobFromBg(att.blobKey);
         if (res?.blob) {
@@ -622,6 +664,17 @@
           const img = document.createElement('img');
           img.className = 'media-img';
           img.src = u;
+          box.appendChild(img);
+          xmaImgShown = true;
+        }
+      }
+      if (!xmaImgShown) {
+        const xmaRemote = [att.previewUrl, att.imageUrl, att.previewUrlFallback].find((u) => typeof u === 'string' && /^https?:\/\//i.test(u));
+        if (xmaRemote) {
+          const img = document.createElement('img');
+          img.className = 'media-img';
+          img.src = xmaRemote;
+          img.onerror = () => img.remove();
           box.appendChild(img);
         }
       }
@@ -653,7 +706,48 @@
     }
 
     if (!att.blobKey) {
-      // Fallback: show metadata + preview thumbnail if available
+      // Fallback 1: direct remote URL rendering when local blob wasn't cached yet
+      if (fallbackUrl && (cat === 'image' || cat === 'gif' || cat === 'sticker')) {
+        const img = document.createElement('img');
+        img.className = cat === 'sticker' ? 'media-sticker' : 'media-img';
+        img.src = fallbackUrl;
+        img.alt = att.filename || cat;
+        img.addEventListener('click', () => window.open(fallbackUrl, '_blank', 'noopener,noreferrer'));
+        img.onerror = () => {
+          img.remove();
+          appendFallbackFileRow(box, att, cat, fallbackUrl);
+        };
+        box.appendChild(img);
+        return;
+      }
+      if (fallbackUrl && cat === 'video') {
+        const video = document.createElement('video');
+        video.className = 'media-video';
+        video.src = fallbackUrl;
+        video.controls = true;
+        video.preload = 'metadata';
+        video.playsInline = true;
+        video.onerror = () => {
+          video.remove();
+          appendFallbackFileRow(box, att, cat, fallbackUrl);
+        };
+        box.appendChild(video);
+        return;
+      }
+      if (fallbackUrl && cat === 'audio') {
+        const audio = document.createElement('audio');
+        audio.className = 'media-audio';
+        audio.src = fallbackUrl;
+        audio.controls = true;
+        audio.onerror = () => {
+          audio.remove();
+          appendFallbackFileRow(box, att, cat, fallbackUrl);
+        };
+        box.appendChild(audio);
+        return;
+      }
+
+      // Fallback 2: preview thumbnail + metadata + clickable original URL link if available
       if (att.previewBlobKey) {
         const prev = await fetchBlobFromBg(att.previewBlobKey);
         if (prev?.blob) {
@@ -665,23 +759,7 @@
           box.appendChild(img);
         }
       }
-      const row = document.createElement('div');
-      row.className = 'file-row';
-      const meta = document.createElement('div');
-      meta.className = 'file-meta';
-      const nm = document.createElement('div');
-      nm.className = 'file-name';
-      nm.textContent = att.filename || `[${cat.toUpperCase()}]`;
-      const sub = document.createElement('div');
-      sub.className = 'file-sub';
-      sub.textContent =
-        att.blobStatus === 'skipped_large'
-          ? `Vượt quá giới hạn tải tự động (${fmtBytes(att.filesize)})`
-          : `Chưa có bản lưu cục bộ ${fmtBytes(att.filesize) ? `(${fmtBytes(att.filesize)})` : ''}`;
-      meta.appendChild(nm);
-      meta.appendChild(sub);
-      row.appendChild(meta);
-      box.appendChild(row);
+      appendFallbackFileRow(box, att, cat, fallbackUrl);
       return;
     }
 

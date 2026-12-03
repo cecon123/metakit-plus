@@ -43,6 +43,7 @@ import {
   formatMessengerPath,
   formatRelativeTime,
   formatTimestamp,
+  getAttachmentFallbackUrl,
   getMeaningfulEditHistory,
   isRenderableAttachment,
   isSystemNoticeText,
@@ -142,9 +143,12 @@ function MessageAttachment({ att, onOpenMedia }) {
   const cat = att.category || 'other';
   const mainMedia = useBlobUrl(att.blobKey);
   const previewMedia = useBlobUrl(att.previewBlobKey);
+  const [remoteFailed, setRemoteFailed] = useState(false);
+  const fallbackUrl = useMemo(() => getAttachmentFallbackUrl(att), [att]);
 
   if (cat === 'xma') {
-    const imgUrl = mainMedia.url || previewMedia.url;
+    const xmaRemote = [att.previewUrl, att.imageUrl, att.previewUrlFallback].find((u) => typeof u === 'string' && /^https?:\/\//i.test(u));
+    const imgUrl = mainMedia.url || previewMedia.url || (!remoteFailed ? xmaRemote : '');
     const imgBlob = mainMedia.blob || previewMedia.blob;
     const imgMime = mainMedia.mimeType || previewMedia.mimeType;
     return (
@@ -156,7 +160,8 @@ function MessageAttachment({ att, onOpenMedia }) {
               style={{ width: '100%' }}
               src={imgUrl}
               alt={att.titleText || ''}
-              onClick={() => onOpenMedia(att, [att])}
+              onError={() => { if (!mainMedia.url && !previewMedia.url) setRemoteFailed(true); }}
+              onClick={() => (imgBlob ? onOpenMedia(att, [att]) : window.open(imgUrl, '_blank', 'noopener,noreferrer'))}
             />
             {imgBlob && (
               <button
@@ -188,6 +193,19 @@ function MessageAttachment({ att, onOpenMedia }) {
   }
 
   if (cat === 'file' || (!mainMedia.blob && cat !== 'image' && cat !== 'gif' && cat !== 'video' && cat !== 'sticker')) {
+    if (!mainMedia.blob && cat === 'audio' && fallbackUrl && !remoteFailed) {
+      return (
+        <div className="msg-audio-card">
+          <audio src={fallbackUrl} controls preload="metadata" onError={() => setRemoteFailed(true)} />
+          <div className="msg-audio-meta">
+            <span>{att.playableDurationMs ? `Tin nhắn thoại · ${formatDuration(att.playableDurationMs)}` : 'Tin nhắn thoại (URL gốc)'}</span>
+            <a className="msg-xma-url" href={fallbackUrl} target="_blank" rel="noopener noreferrer" style={{ marginLeft: 'auto' }}>
+              Mở URL gốc ↗
+            </a>
+          </div>
+        </div>
+      );
+    }
     const FileIcon = cat === 'audio' ? Mic : FileText;
     return (
       <div className="msg-file-card">
@@ -201,10 +219,15 @@ function MessageAttachment({ att, onOpenMedia }) {
               ? `${formatBytes(mainMedia.blob.size)} · ${mainMedia.mimeType || att.mimeType || 'file'}`
               : att.blobStatus === 'skipped_large'
                 ? `Vượt giới hạn (${formatBytes(att.filesize)})`
-                : 'Chưa có bản lưu nhị phân'}
+                : att.filesize ? `Chưa có bản lưu (${formatBytes(att.filesize)})` : 'Chưa có bản lưu cục bộ'}
           </div>
+          {!mainMedia.blob && fallbackUrl && (
+            <a className="msg-xma-url" href={fallbackUrl} target="_blank" rel="noopener noreferrer">
+              Mở / tải từ URL gốc ↗
+            </a>
+          )}
         </div>
-        {mainMedia.blob && (
+        {mainMedia.blob ? (
           <button
             className="fb-icon-btn sm"
             data-tip="Tải tệp"
@@ -212,12 +235,79 @@ function MessageAttachment({ att, onOpenMedia }) {
           >
             <Download size={14} strokeWidth={2.2} />
           </button>
-        )}
+        ) : fallbackUrl ? (
+          <a
+            className="fb-icon-btn sm"
+            href={fallbackUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-tip="Mở URL gốc"
+          >
+            <ExternalLink size={14} strokeWidth={2.2} />
+          </a>
+        ) : null}
       </div>
     );
   }
 
   if (!mainMedia.blob) {
+    // Fallback to saved CDN URL for images/GIFs/stickers/videos when local blob wasn't cached yet
+    if (fallbackUrl && !remoteFailed) {
+      if (cat === 'sticker') {
+        return (
+          <div className="msg-media-box sticker-box">
+            <img className="t-sticker" src={fallbackUrl} alt="Sticker" onError={() => setRemoteFailed(true)} />
+          </div>
+        );
+      }
+      if (cat === 'image' || cat === 'gif') {
+        return (
+          <div className="msg-media-box">
+            <img
+              className="t-img"
+              src={fallbackUrl}
+              alt={att.filename || ''}
+              onError={() => setRemoteFailed(true)}
+              onClick={() => window.open(fallbackUrl, '_blank', 'noopener,noreferrer')}
+            />
+            <a
+              className="fb-icon-btn sm msg-media-dl"
+              href={fallbackUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-tip="Mở URL gốc"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <ExternalLink size={14} strokeWidth={2.2} />
+            </a>
+          </div>
+        );
+      }
+      if (cat === 'video') {
+        return (
+          <div className="msg-media-box">
+            <video
+              src={fallbackUrl}
+              poster={previewMedia.url || undefined}
+              controls
+              preload="metadata"
+              onError={() => setRemoteFailed(true)}
+            />
+            <a
+              className="fb-icon-btn sm msg-media-dl"
+              href={fallbackUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-tip="Mở URL gốc"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <ExternalLink size={14} strokeWidth={2.2} />
+            </a>
+          </div>
+        );
+      }
+    }
+
     const MissingIcon = cat === 'video' ? Film : ImageIcon;
     return (
       <div className="msg-file-card">
@@ -229,6 +319,11 @@ function MessageAttachment({ att, onOpenMedia }) {
           <div className="msg-file-sub">
             {att.filesize ? `Chưa có bản lưu (${formatBytes(att.filesize)})` : 'Chưa có bản lưu cục bộ'}
           </div>
+          {fallbackUrl && (
+            <a className="msg-xma-url" href={fallbackUrl} target="_blank" rel="noopener noreferrer">
+              Mở / tải từ URL gốc ↗
+            </a>
+          )}
         </div>
       </div>
     );

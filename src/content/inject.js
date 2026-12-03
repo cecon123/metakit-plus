@@ -779,12 +779,121 @@
     }
   }
 
+  // Background E2EE media decryptor: automatically fetches & decrypts incoming E2EE attachments
+  // via MAWBridge ("getBlobDataUrlByPlaintextHash" + MAWDownloadMediaInWorker) even when the user
+  // is currently viewing another chat or Newsfeed! Does NOT mark any thread as read.
+  const e2eeAutoFetched = new Set();
+  const e2eeAutoQueue = [];
+  let e2eeAutoActive = 0;
+
+  async function processOneE2eeAutoFetch(rawVal, rec) {
+    if (!settings.enabled || CURRENT_PLATFORM !== 'facebook' || typeof window.require !== 'function') return;
+    const fbid = String(rec.attachmentFbid || '');
+    if (!fbid || fbid === '0') return;
+
+    try {
+      const sarMod = window.require('MAWBridgeSendAndReceive');
+      const hashMod = window.require('WAHashUtils');
+      if (typeof sarMod?.sendAndReceive !== 'function' || typeof hashMod?.stringToPlaintextHash !== 'function') return;
+
+      const plaintextHash = hashMod.stringToPlaintextHash(fbid);
+      const tryGetBlob = async () => {
+        try {
+          const res = await sarMod.sendAndReceive('backend', 'getBlobDataUrlByPlaintextHash', {
+            description: 'MAWForwardMessageFromSecureThread',
+            plaintextHash,
+          });
+          if (res instanceof Blob && res.size > 0) return res;
+          if (typeof res === 'string' && (res.startsWith('blob:') || res.startsWith('data:'))) {
+            const r = await fetch(res);
+            if (r.ok) {
+              const b = await r.blob();
+              if (b.size > 0) return b;
+            }
+          }
+        } catch {}
+        return null;
+      };
+
+      let blob = await tryGetBlob();
+      if (!blob && rawVal) {
+        // Trigger worker CDN download+decrypt for unopened E2EE thread, then poll twice
+        try {
+          const dlMod = window.require('MAWDownloadMediaInWorker');
+          const dbMod = window.require('LSDatabaseSingleton');
+          const dbPromise = dbMod?.getLSDatabaseSingletonPromiseOrValue?.() || Promise.resolve(lsDb);
+          if (typeof dlMod?.downloadMediaInWorker === 'function' && dbPromise) {
+            dlMod.downloadMediaInWorker({
+              attachment: rawVal,
+              dbPromise,
+              triggerUIView: 'manual-retry-thread',
+            });
+          }
+        } catch {}
+        for (const delay of [1400, 3200]) {
+          await new Promise((r) => setTimeout(r, delay));
+          blob = await tryGetBlob();
+          if (blob) break;
+        }
+      }
+
+      if (blob && blob.size > 0) {
+        window.postMessage(
+          {
+            source: MSG_SRC_MAIN,
+            type: 'E2EE_BLOB',
+            payload: {
+              attachmentId: `${rec.messageId}::${fbid}`,
+              blobKey: `att:${fbid}`,
+              mimeType: blob.type || rec.mimeType || 'application/octet-stream',
+              filename: rec.filename || '',
+              size: blob.size,
+              isPreview: false,
+              blob,
+            },
+          },
+          '*'
+        );
+      }
+    } catch {}
+  }
+
+  function drainE2eeAutoQueue() {
+    while (e2eeAutoActive < 2 && e2eeAutoQueue.length > 0) {
+      const job = e2eeAutoQueue.shift();
+      e2eeAutoActive++;
+      processOneE2eeAutoFetch(job.rawVal, job.rec)
+        .catch(() => {})
+        .finally(() => {
+          e2eeAutoActive--;
+          drainE2eeAutoQueue();
+        });
+    }
+  }
+
+  function maybeAutoFetchE2eeAttachment(rawVal, rec) {
+    if (!settings.enabled || CURRENT_PLATFORM !== 'facebook') return;
+    if (!rec || rec.transportKey !== 'WhatsApp' || rec.category === 'xma') return;
+    const fbid = String(rec.attachmentFbid || '');
+    if (!fbid || fbid === '0' || /^\d+$/.test(fbid) || e2eeAutoFetched.has(fbid)) return;
+    const maxBytes = 50 * 1024 * 1024;
+    if (rec.filesize > maxBytes) return;
+    e2eeAutoFetched.add(fbid);
+    if (e2eeAutoFetched.size > 600) {
+      const first = e2eeAutoFetched.values().next().value;
+      if (first) e2eeAutoFetched.delete(first);
+    }
+    e2eeAutoQueue.push({ rawVal, rec });
+    drainE2eeAutoQueue();
+  }
+
   function handleAttachmentEvent(_key, event) {
     if (!event || (event.operation !== 'add' && event.operation !== 'put') || !event.value) return;
     const rec = serializeAttachment(event.value);
     if (!rec) return;
     pending.attachments.set(`${rec.messageId}::${rec.attachmentFbid}`, rec);
     scheduleFlush();
+    maybeAutoFetchE2eeAttachment(event.value, rec);
   }
 
   function handleAttachmentItemEvent(_key, event) {

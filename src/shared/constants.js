@@ -228,6 +228,30 @@ export function deduplicateAttachments(atts = []) {
   return out;
 }
 
+// Best available remote https:// URL for an attachment when no local IndexedDB blob exists yet
+export function getAttachmentFallbackUrl(att) {
+  if (!att || typeof att !== 'object') return '';
+  const candidates =
+    att.category === 'xma'
+      ? [att.actionUrl, att.previewUrl, att.imageUrl, att.previewUrlFallback]
+      : [
+          att.playableUrl,
+          att.playableUrlFallback,
+          att.previewUrl,
+          att.previewUrlFallback,
+          att.imageUrl,
+          att.actionUrl,
+        ];
+  for (const u of candidates) {
+    if (isValidHttpUrl(u)) return u.trim();
+  }
+  if (att.dashManifest) {
+    const dash = parseDashManifestUrls(att.dashManifest);
+    if (isValidHttpUrl(dash?.videoUrl)) return dash.videoUrl.trim();
+  }
+  return '';
+}
+
 // Ignore false-positive edits caused purely by trailing/leading whitespace trimming (e.g. "alo ae " -> "alo ae")
 export function getMeaningfulEditHistory(msg) {
   const raw = Array.isArray(msg?.editHistory) ? msg.editHistory : [];

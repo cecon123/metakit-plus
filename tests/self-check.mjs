@@ -17,6 +17,7 @@ import {
   formatMessengerPath,
   formatRelativeTime,
   getAttachmentCategory,
+  getAttachmentFallbackUrl,
   getMeaningfulEditHistory,
   isRenderableAttachment,
   isSystemNoticeText,
@@ -322,5 +323,17 @@ const dupXmas = deduplicateAttachments([
 ]);
 assert.equal(dupXmas.length, 1, 'Must collapse duplicate XMA child item into single parent card');
 assert.equal(dupXmas[0].subtitleText, 'github.com');
+
+// 19. Attachment remote fallback URL resolution & background E2EE decrypt hook
+assert.equal(
+  getAttachmentFallbackUrl({ category: 'image', playableUrl: '', previewUrl: 'https://scontent.xx.fbcdn.net/v/img.jpg' }),
+  'https://scontent.xx.fbcdn.net/v/img.jpg'
+);
+assert.equal(
+  getAttachmentFallbackUrl({ category: 'file', playableUrl: 'https://cdn.fbsbx.com/doc.pdf', previewUrl: '' }),
+  'https://cdn.fbsbx.com/doc.pdf'
+);
+assert.equal(getAttachmentFallbackUrl({ category: 'image', playableUrl: '/relative/path' }), '');
+assert.ok(injectSrc.includes('getBlobDataUrlByPlaintextHash'), 'Must auto-decrypt E2EE media in background');
 
 console.log('ALL SELF-CHECKS PASSED ✓');
