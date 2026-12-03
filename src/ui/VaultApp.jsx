@@ -175,7 +175,7 @@ function MessageAttachment({ att, onOpenMedia }) {
           <div className="msg-xma-body">
             {att.titleText && <div className="msg-xma-title">{att.titleText}</div>}
             {att.subtitleText && <div className="msg-file-sub">{att.subtitleText}</div>}
-            {att.actionUrl && (
+            {att.actionUrl && /^https?:\/\//i.test(att.actionUrl) && (
               <a className="msg-xma-url" href={att.actionUrl} target="_blank" rel="noopener noreferrer">
                 {att.actionUrl}
               </a>
@@ -372,6 +372,7 @@ export function VaultApp() {
   const [syncing, setSyncing] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [unsentCursor, setUnsentCursor] = useState(0);
+  const [refreshNonce, setRefreshNonce] = useState(0);
 
   // Settings modal state
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -433,6 +434,7 @@ export function VaultApp() {
     setSettings(s);
     setStats(st);
     setThreads(res.threads || []);
+    setRefreshNonce((n) => n + 1);
     applyTheme(s.theme);
 
     setActiveThreadKey((prev) => {
@@ -460,14 +462,16 @@ export function VaultApp() {
       });
       if (!alive) return;
       setTimeline(tl);
-      const unsentList = (tl.items || []).filter((x) => x.message.isUnsent);
+      const unsentList = (tl.items || []).filter(
+        (x) => x.message.isUnsent && (Boolean(x.message.text?.trim()) || x.attachments?.length > 0)
+      );
       setUnsentCursor(Math.max(0, unsentList.length - 1));
     }, chatSearch ? 140 : 0);
     return () => {
       alive = false;
       clearTimeout(timer);
     };
-  }, [activeThreadKey, onlyUnsentInChat, chatSearch, stats.totalMessages]);
+  }, [activeThreadKey, onlyUnsentInChat, chatSearch, refreshNonce]);
 
   // Scroll to highlighted message or bottom when timeline changes
   useEffect(() => {
@@ -1326,7 +1330,7 @@ export function VaultApp() {
                         <button
                           key={att.id || `${att.messageId}_${att.attachmentFbid}`}
                           className="right-list-item"
-                          onClick={() => att.actionUrl && window.open(att.actionUrl, '_blank', 'noopener,noreferrer')}
+                          onClick={() => att.actionUrl && /^https?:\/\//i.test(att.actionUrl) && window.open(att.actionUrl, '_blank', 'noopener,noreferrer')}
                         >
                           <Link2 size={16} strokeWidth={2} />
                           <div className="right-item-text">
@@ -1614,7 +1618,7 @@ export function VaultApp() {
           <div className="lb-bar-right">
             <button
               className="lb-circle-btn"
-              onClick={() => currentLb?.blob && downloadBlob(currentLb.blob, currentLb.filename, currentLb.mimeType)}
+              onClick={() => currentLb?.blob && downloadBlob(currentLb.blob, currentLb.filename, currentLb.mimeType, thread?.name || 'metakit')}
               data-tip="Tải xuống"
               data-tip-pos="bottom-end"
               aria-label="Tải xuống"

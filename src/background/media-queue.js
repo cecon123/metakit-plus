@@ -15,7 +15,7 @@ const MAX_CONCURRENT = 2;
 const FETCH_TIMEOUT_MS = 30_000;
 const PRUNE_INTERVAL_SAVES = 20;
 
-const inFlight = new Set();
+const inFlight = new Map(); // blobKey -> job
 const knownSaved = new Set();
 const queue = [];
 let activeCount = 0;
@@ -246,6 +246,15 @@ function enqueueJob(job) {
   }
 
   // Deduplicate active/queued jobs for the exact same blobKey, while keeping secondary links
+  const activeJob = inFlight.get(job.blobKey);
+  if (activeJob) {
+    if (job.attachmentId && !activeJob.extraLinks.includes(job.attachmentId)) {
+      activeJob.extraLinks.push(job.attachmentId);
+    }
+    if (job.stickerLink) activeJob.stickerLinks.push(job.stickerLink);
+    return;
+  }
+
   const existingQueued = queue.find((q) => q.blobKey === job.blobKey);
   if (existingQueued) {
     if (job.attachmentId && !existingQueued.extraLinks.includes(job.attachmentId)) {
@@ -254,8 +263,6 @@ function enqueueJob(job) {
     if (job.stickerLink) existingQueued.stickerLinks.push(job.stickerLink);
     return;
   }
-
-  if (inFlight.has(job.blobKey)) return;
 
   queue.push({
     ...job,
@@ -288,7 +295,7 @@ function pumpQueue() {
     const job = queue.pop();
     if (!job || inFlight.has(job.blobKey)) continue;
     activeCount++;
-    inFlight.add(job.blobKey);
+    inFlight.set(job.blobKey, job);
     processJob(job)
       .catch(() => {})
       .finally(() => {

@@ -562,9 +562,29 @@ export async function pruneStorageIfNeeded(maxStorageMB = 500) {
   }
 
   if (toDelete.length) {
-    const tx = db.transaction('media_blobs', 'readwrite');
-    const store = tx.objectStore('media_blobs');
-    for (const k of toDelete) store.delete(k);
+    const deletedSet = new Set(toDelete);
+    const tx = db.transaction(['media_blobs', 'attachments'], 'readwrite');
+    const blobStore = tx.objectStore('media_blobs');
+    const attStore = tx.objectStore('attachments');
+    for (const k of toDelete) blobStore.delete(k);
+    // Clear stale blobKey/previewBlobKey references on attachments so Vault never renders broken tiles
+    const allAtts = await reqToPromise(attStore.getAll());
+    for (const a of allAtts) {
+      let changed = false;
+      if (a.blobKey && deletedSet.has(a.blobKey)) {
+        a.blobKey = '';
+        a.blobStatus = 'pruned';
+        changed = true;
+      }
+      if (a.previewBlobKey && deletedSet.has(a.previewBlobKey)) {
+        a.previewBlobKey = '';
+        changed = true;
+      }
+      if (changed) {
+        a.updatedAt = Date.now();
+        attStore.put(a);
+      }
+    }
     await txDone(tx);
   }
 
@@ -1002,13 +1022,29 @@ export async function getThreadTimeline(
 
 export async function deleteMessageRecord(messageId) {
   const db = await openDB();
-  const tx = db.transaction(['messages', 'attachments'], 'readwrite');
+  const tx = db.transaction(['messages', 'attachments', 'media_blobs'], 'readwrite');
+  const attStore = tx.objectStore('attachments');
+  const blobStore = tx.objectStore('media_blobs');
   tx.objectStore('messages').delete(messageId);
   const atts = await reqToPromise(
-    tx.objectStore('attachments').index('messageId').getAll(IDBKeyRange.only(messageId))
+    attStore.index('messageId').getAll(IDBKeyRange.only(messageId))
   );
+  const candidateBlobs = new Set();
   for (const a of atts) {
-    tx.objectStore('attachments').delete(a.id);
+    if (a.blobKey) candidateBlobs.add(a.blobKey);
+    if (a.previewBlobKey) candidateBlobs.add(a.previewBlobKey);
+    attStore.delete(a.id);
+  }
+  // Remove orphaned blobs no longer referenced by any remaining attachment
+  if (candidateBlobs.size > 0) {
+    const remaining = await reqToPromise(attStore.getAll());
+    for (const r of remaining) {
+      if (r.blobKey) candidateBlobs.delete(r.blobKey);
+      if (r.previewBlobKey) candidateBlobs.delete(r.previewBlobKey);
+    }
+    for (const k of candidateBlobs) {
+      blobStore.delete(k);
+    }
   }
   await txDone(tx);
 }

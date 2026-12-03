@@ -115,7 +115,14 @@
     const transferId = `up_${++reqSeq}`;
 
     const skip = await new Promise((resolve) => {
-      uploadAckWaiters.set(transferId, resolve);
+      const timer = setTimeout(() => {
+        uploadAckWaiters.delete(transferId);
+        resolve(true);
+      }, 15_000);
+      uploadAckWaiters.set(transferId, (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      });
       try {
         port.postMessage({
           type: 'UPLOAD_START',
@@ -128,6 +135,7 @@
           isPreview: payload.isPreview,
         });
       } catch {
+        clearTimeout(timer);
         uploadAckWaiters.delete(transferId);
         resolve(true);
       }
@@ -135,19 +143,21 @@
 
     if (skip) return;
 
-    const buf = new Uint8Array(await payload.blob.arrayBuffer());
-    for (let offset = 0; offset < buf.byteLength; offset += UPLOAD_CHUNK_SIZE) {
-      const slice = buf.subarray(offset, offset + UPLOAD_CHUNK_SIZE);
+    try {
+      const buf = new Uint8Array(await payload.blob.arrayBuffer());
+      for (let offset = 0; offset < buf.byteLength; offset += UPLOAD_CHUNK_SIZE) {
+        const slice = buf.subarray(offset, offset + UPLOAD_CHUNK_SIZE);
+        const p = ensureMediaPort();
+        if (!p) return;
+        p.postMessage({
+          type: 'UPLOAD_CHUNK',
+          transferId,
+          data: bytesToBase64(slice),
+        });
+      }
       const p = ensureMediaPort();
-      if (!p) return;
-      p.postMessage({
-        type: 'UPLOAD_CHUNK',
-        transferId,
-        data: bytesToBase64(slice),
-      });
-    }
-    const p = ensureMediaPort();
-    if (p) p.postMessage({ type: 'UPLOAD_END', transferId });
+      if (p) p.postMessage({ type: 'UPLOAD_END', transferId });
+    } catch {}
   }
 
   function fetchBlobFromBg(blobKey) {
@@ -626,7 +636,7 @@
         s.textContent = att.subtitleText;
         xma.appendChild(s);
       }
-      if (att.actionUrl) {
+      if (att.actionUrl && /^https?:\/\//i.test(att.actionUrl)) {
         const a = document.createElement('a');
         a.className = 'xma-link';
         a.href = att.actionUrl;
@@ -1107,12 +1117,14 @@
       if (fromAria) return fromAria;
     }
 
-    // 2. Search profile links strictly inside nearest article / dialog / main (never nav/banner/complementary)
-    const scope = article || el.closest?.('[role="dialog"], [role="main"]');
+    // 2. Search profile links strictly inside nearest article / dialog / main (or explicit complementary Photo Viewer panel)
+    const isExplicitComplementary = el.getAttribute?.('role') === 'complementary';
+    const scope = article || (isExplicitComplementary ? el : el.closest?.('[role="dialog"], [role="main"]'));
     if (!scope) return '';
     const candidates = scope.querySelectorAll('h2 a[href], h3 a[href], h4 a[href], strong a[href], a[role="link"][href]');
     for (const c of candidates) {
-      if (c.closest('[role="navigation"], [role="banner"], [role="complementary"]')) continue;
+      if (c.closest('[role="navigation"], [role="banner"]')) continue;
+      if (!isExplicitComplementary && c.closest('[role="complementary"]')) continue;
       const href = (c.getAttribute('href') || '').replace(/^https?:\/\/[^/]+/, '');
       if (!href || href === '#' || FB_NON_PROFILE_HREF_RE.test(href)) continue;
       const txt = (c.textContent || '').trim();

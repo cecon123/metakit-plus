@@ -1899,11 +1899,14 @@
                   const blob = await resp.blob();
                   if (blob.size > 0) {
                     mimeType = blob.type || mimeType;
+                    const attKey = entry.attachment?.messageId
+                      ? `${entry.attachment.messageId}::${fbid}`
+                      : '';
                     window.postMessage({
                       source: MSG_SRC_MAIN,
                       type: 'E2EE_BLOB',
                       payload: {
-                        attachmentId: String(fbid),
+                        attachmentId: attKey,
                         blobKey: `att:${fbid}`,
                         mimeType,
                         filename: entry.attachment?.filename || `voice_${fbid}.m4a`,

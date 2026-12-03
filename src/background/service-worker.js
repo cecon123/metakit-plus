@@ -44,7 +44,10 @@ async function refreshBadge() {
     const stats = await getStats();
     const count = stats.unsentCount || 0;
     await chrome.action.setBadgeText({ text: count > 0 ? (count > 999 ? '999+' : String(count)) : '' });
-    await chrome.action.setBadgeBackgroundColor({ color: '#ef4444' });
+    await chrome.action.setBadgeBackgroundColor({ color: '#D97706' });
+    if (chrome.action.setBadgeTextColor) {
+      await chrome.action.setBadgeTextColor({ color: '#FFFFFF' });
+    }
   } catch {
     // Ignore badge update errors during SW startup
   }
