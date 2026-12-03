@@ -1716,7 +1716,7 @@
       const timer = setTimeout(() => {
         avatarWaiters.delete(reqId);
         resolve(fallbackUrl ? { url: fallbackUrl, author: username } : null);
-      }, 2500);
+      }, 6500);
       avatarWaiters.set(reqId, (res) => {
         clearTimeout(timer);
         resolve(res);
@@ -1844,7 +1844,12 @@
     const img = document.createElement('img');
     img.className = 'photo';
     img.src = url;
-    img.alt = 'Avatar HD';
+    img.alt = baseName || 'Avatar HD';
+    img.addEventListener('load', () => {
+      if (img.naturalWidth && img.naturalHeight && dlTxt.textContent === 'Tải ảnh HD') {
+        dlTxt.textContent = `Tải ảnh HD · ${img.naturalWidth}×${img.naturalHeight}`;
+      }
+    });
     bg.appendChild(img);
 
     shadow.appendChild(bg);

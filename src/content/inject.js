@@ -2215,14 +2215,16 @@
       }
     } else if (ev.data.type === 'RESOLVE_PROFILE_AVATAR' && ev.data.reqId) {
       const { reqId, username, fallbackUrl, isCover } = ev.data;
-      try {
-        const result = CURRENT_PLATFORM === 'instagram'
-          ? resolveInstagramProfileAvatarHd({ username, fallbackUrl })
-          : resolveFacebookProfileMediaHd({ fallbackUrl, isCover: Boolean(isCover) });
-        window.postMessage({ source: MSG_SRC_MAIN, type: 'PROFILE_AVATAR_RESOLVED', reqId, result }, '*');
-      } catch {
-        window.postMessage({ source: MSG_SRC_MAIN, type: 'PROFILE_AVATAR_RESOLVED', reqId, result: null }, '*');
-      }
+      (async () => {
+        try {
+          const result = CURRENT_PLATFORM === 'instagram'
+            ? resolveInstagramProfileAvatarHd({ username, fallbackUrl })
+            : await resolveFacebookProfileMediaHd({ fallbackUrl, isCover: Boolean(isCover) });
+          window.postMessage({ source: MSG_SRC_MAIN, type: 'PROFILE_AVATAR_RESOLVED', reqId, result }, '*');
+        } catch {
+          window.postMessage({ source: MSG_SRC_MAIN, type: 'PROFILE_AVATAR_RESOLVED', reqId, result: null }, '*');
+        }
+      })();
     }
   });
 
@@ -2490,61 +2492,168 @@
     return fallbackUrl ? { url: fallbackUrl, author: username } : null;
   }
 
-  // Resolve full-HD Facebook Profile Avatar / Cover from React Fiber
-  function resolveFacebookProfileMediaHd({ fallbackUrl = '', isCover = false } = {}) {
-    let bestUrl = '';
+  function scoreFbImageUrlRes(u) {
+    if (typeof u !== 'string' || !u) return 0;
+    // Parse ctp=s1525x1496 / p480x480 or stp=..._s1080x1080 / p960x960
+    const mCtp = /[?&]ctp=[sp](\d+)x(\d+)/i.exec(u);
+    if (mCtp) return Number(mCtp[1]) * Number(mCtp[2]);
+    const mStp = /[?&]stp=[^&]*?_[sp](\d+)x(\d+)/i.exec(u);
+    if (mStp) return Number(mStp[1]) * Number(mStp[2]);
+    // Full original unscaled URL (no sWxH / pWxH downscale parameter)
+    if (!/[?&](?:ctp|stp)=[^&]*[sp]\d+x\d+/i.test(u)) return 1e9;
+    return 1;
+  }
+
+  // Resolve TRUE full-resolution Facebook Profile Avatar / Cover (even on locked/guarded profiles!)
+  // Live-verified: calling Facebook's own ProfileCometHeaderQuery at scale=12 via CometRelayEnvironment
+  // upgrades 200x196 avatar -> 1525x1496 original, and cover -> 3366x1246 ultra-HD!
+  async function resolveFacebookProfileMediaHd({ fallbackUrl = '', isCover = false } = {}) {
     const token = extractFilenameToken(fallbackUrl);
-    const candidates = isCover
-      ? Array.from(document.querySelectorAll('img[src*="scontent"]'))
-      : Array.from(document.querySelectorAll('svg image, img[src*="scontent"]'));
+    let bestUrl = '';
+    let bestScore = scoreFbImageUrlRes(fallbackUrl);
+    let authorName = '';
 
-    let targetEl = null;
-    for (const el of candidates) {
-      const u = el.tagName === 'IMG'
-        ? (el.currentSrc || el.src || '')
-        : (el.getAttribute('xlink:href') || el.getAttribute('href') || '');
-      if (u && (u === fallbackUrl || (token && extractFilenameToken(u) === token))) {
-        targetEl = el;
-        break;
+    const consider = (u) => {
+      if (typeof u !== 'string' || !/^https?:\/\/.*(scontent|fbcdn\.net)/i.test(u)) return;
+      if (token && extractFilenameToken(u) !== token) return;
+      const sc = scoreFbImageUrlRes(u);
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestUrl = u;
       }
-    }
+    };
 
-    if (targetEl) {
-      const fk = Object.getOwnPropertyNames(targetEl).find((k) => k.startsWith('__reactFiber$'));
-      if (fk) {
-        let f = targetEl[fk];
-        for (let hop = 0; hop < 40 && f; hop++, f = f.return) {
-          const p = f.memoizedProps;
-          if (!p || typeof p !== 'object') continue;
-          const tryUrls = isCover
-            ? [
-                p.coverPhoto?.photo?.image?.uri,
-                p.coverPhoto?.photo?.viewer_image?.uri,
-                p.photo?.image?.uri,
-                p.image?.uri,
-              ]
-            : [
-                p.profilePicLarge?.uri,
-                p.profilePicture?.uri,
-                p.profile_picture?.uri,
-                p.user?.profilePicLarge?.uri,
-                p.user?.profile_picture?.uri,
-                p.photo?.image?.uri,
-                p.uri,
-              ];
-          for (const u of tryUrls) {
-            if (typeof u === 'string' && /^https?:\/\/.*(scontent|fbcdn\.net)/i.test(u)) {
-              bestUrl = u;
+    // Tier 1: Relay Store -> locate target profile userID -> execute ProfileCometHeaderQuery at scale=12
+    try {
+      const env = findRelayEnvironment();
+      const src = env?.getStore?.()?.getSource?.();
+      const ids = src?.getRecordIDs?.() || [];
+      let profileUid = '';
+
+      if (src && ids.length) {
+        // 1a. Exact match via client:<uid>:profile_picture(...) matching hovered avatar token
+        if (!isCover && token) {
+          for (const id of ids) {
+            const m = /^client:(\d+):profile_picture/.exec(id);
+            if (!m) continue;
+            const rec = src.get(id);
+            if (rec?.uri && extractFilenameToken(rec.uri) === token) {
+              profileUid = m[1];
+              consider(rec.uri);
               break;
             }
           }
-          if (bestUrl) break;
+        }
+        // 1b. Match active profile User/Page record (has profile_header_renderer or cover_photo)
+        if (!profileUid) {
+          for (const id of ids) {
+            if (!/^\d{4,}$/.test(id)) continue;
+            const rec = src.get(id);
+            if (!rec || (rec.__typename !== 'User' && rec.__typename !== 'Page')) continue;
+            if (Object.keys(rec).some((k) => k.startsWith('profile_header_renderer('))) {
+              profileUid = id;
+              break;
+            }
+          }
+        }
+        if (profileUid) {
+          const uRec = src.get(profileUid);
+          if (uRec?.name) authorName = String(uRec.name);
+        }
+      }
+
+      // Query ProfileCometHeaderQuery at high scale (12, fallback 8) using the page's live Relay network
+      if (profileUid && env?.getNetwork && typeof window.require === 'function') {
+        let queryMod = null;
+        try { queryMod = window.require('ProfileCometHeaderQuery.graphql'); } catch {}
+        const net = env.getNetwork();
+        if (queryMod?.params && typeof net?.execute === 'function') {
+          for (const scale of [12, 8]) {
+            const chunks = await new Promise((resolve) => {
+              const out = [];
+              let settled = false;
+              const done = () => {
+                if (!settled) {
+                  settled = true;
+                  clearTimeout(timer);
+                  resolve(out);
+                }
+              };
+              const timer = setTimeout(done, 4500);
+              try {
+                net
+                  .execute(
+                    queryMod.params,
+                    { scale, userID: profileUid, shouldUseFXIMProfilePicEditor: false },
+                    {}
+                  )
+                  .subscribe({
+                    next: (d) => out.push(d),
+                    complete: done,
+                    error: done,
+                  });
+              } catch {
+                done();
+              }
+            });
+            const jsonStr = JSON.stringify(chunks);
+            for (const m of jsonStr.matchAll(/"uri":"(https:[^"]+scontent[^"]+)"/g)) {
+              consider(m[1].replace(/\\\//g, '/').replace(/\\u0025/g, '%').replace(/\\u0026/g, '&'));
+            }
+            if (bestUrl && bestScore >= 400 * 400) break;
+          }
+        }
+      }
+    } catch {}
+
+    // Tier 2: React Fiber fallback (for pages/groups where ProfileCometHeaderQuery is unavailable)
+    if (!bestUrl) {
+      const candidates = isCover
+        ? Array.from(document.querySelectorAll('img[src*="scontent"]'))
+        : Array.from(document.querySelectorAll('svg image, img[src*="scontent"]'));
+
+      let targetEl = null;
+      for (const el of candidates) {
+        const u = el.tagName === 'IMG'
+          ? (el.currentSrc || el.src || '')
+          : (el.getAttribute('xlink:href') || el.getAttribute('href') || '');
+        if (u && (u === fallbackUrl || (token && extractFilenameToken(u) === token))) {
+          targetEl = el;
+          break;
+        }
+      }
+
+      if (targetEl) {
+        const fk = Object.getOwnPropertyNames(targetEl).find((k) => k.startsWith('__reactFiber$'));
+        if (fk) {
+          let f = targetEl[fk];
+          for (let hop = 0; hop < 40 && f; hop++, f = f.return) {
+            const p = f.memoizedProps;
+            if (!p || typeof p !== 'object') continue;
+            const tryUrls = isCover
+              ? [
+                  p.coverPhoto?.photo?.image?.uri,
+                  p.coverPhoto?.photo?.viewer_image?.uri,
+                  p.photo?.image?.uri,
+                  p.image?.uri,
+                ]
+              : [
+                  p.profilePicLarge?.uri,
+                  p.profilePicture?.uri,
+                  p.profile_picture?.uri,
+                  p.user?.profilePicLarge?.uri,
+                  p.user?.profile_picture?.uri,
+                  p.photo?.image?.uri,
+                  p.uri,
+                ];
+            for (const u of tryUrls) consider(u);
+          }
         }
       }
     }
 
     const finalUrl = bestUrl || fallbackUrl;
-    return finalUrl ? { url: finalUrl, author: '' } : null;
+    return finalUrl ? { url: finalUrl, author: authorName } : null;
   }
 
   // Boot
