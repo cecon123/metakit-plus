@@ -177,6 +177,57 @@ export function isRenderableAttachment(att) {
   return true;
 }
 
+// Collapse duplicate XMA link-preview children from ReStore's `attachment_items` (`<parentFbid>_item_0`)
+// when the parent attachment already represents the same card (keeps genuinely distinct multi-slide items!).
+export function deduplicateAttachments(atts = []) {
+  const list = Array.isArray(atts) ? atts.filter(isRenderableAttachment) : [];
+  if (list.length <= 1) return list;
+
+  const byFbid = new Map();
+  for (const a of list) {
+    if (a.attachmentFbid) byFbid.set(String(a.attachmentFbid), a);
+  }
+
+  const out = [];
+  const seenXmaTitles = new Map(); // normalized title -> index in out
+  for (const a of list) {
+    const fbid = String(a.attachmentFbid || '');
+    const itemMatch = /^(.+)_item_(\d+)$/.exec(fbid);
+    if (itemMatch) {
+      const parent = byFbid.get(itemMatch[1]);
+      if (parent && (a.category === 'xma' || parent.category === 'xma')) {
+        const sameTitle =
+          (a.titleText || '').trim().toLowerCase() === (parent.titleText || '').trim().toLowerCase();
+        const noExtraMedia = !a.playableUrl && (!a.actionUrl || a.actionUrl === parent.actionUrl);
+        if (sameTitle || (itemMatch[2] === '0' && noExtraMedia && !a.titleText)) {
+          continue;
+        }
+      }
+    }
+
+    if (a.category === 'xma' && a.titleText) {
+      const key = `${a.titleText.trim().toLowerCase()}`;
+      if (seenXmaTitles.has(key)) {
+        const prevIdx = seenXmaTitles.get(key);
+        const prev = out[prevIdx];
+        const score = (x) =>
+          (x.actionUrl ? 4 : 0) +
+          (x.subtitleText ? 2 : 0) +
+          (x.blobKey || x.previewBlobKey ? 2 : 0) +
+          (x.descriptionText ? 1 : 0);
+        if (score(a) > score(prev)) {
+          out[prevIdx] = a;
+        }
+        continue;
+      }
+      seenXmaTitles.set(key, out.length);
+    }
+
+    out.push(a);
+  }
+  return out;
+}
+
 // Ignore false-positive edits caused purely by trailing/leading whitespace trimming (e.g. "alo ae " -> "alo ae")
 export function getMeaningfulEditHistory(msg) {
   const raw = Array.isArray(msg?.editHistory) ? msg.editHistory : [];

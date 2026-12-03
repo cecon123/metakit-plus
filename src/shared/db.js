@@ -2,6 +2,7 @@ import {
   DB_NAME,
   DB_VERSION,
   DEFAULT_SETTINGS,
+  deduplicateAttachments,
   extFromMime,
   getMeaningfulEditHistory,
   isRenderableAttachment,
@@ -603,8 +604,8 @@ export async function getMessageWithAttachments(messageId) {
   const msg = await reqToPromise(tx.objectStore('messages').get(messageId));
   if (!msg) return null;
 
-  const atts = await reqToPromise(
-    tx.objectStore('attachments').index('messageId').getAll(IDBKeyRange.only(messageId))
+  const atts = deduplicateAttachments(
+    await reqToPromise(tx.objectStore('attachments').index('messageId').getAll(IDBKeyRange.only(messageId)))
   );
   const sender = msg.senderId
     ? await reqToPromise(tx.objectStore('contacts').get(msg.senderId))
@@ -629,7 +630,7 @@ export async function getMessagesBatch(messageIds) {
   for (const id of messageIds) {
     const msg = await reqToPromise(msgStore.get(id));
     if (!msg) continue;
-    const atts = (await reqToPromise(attIdx.getAll(IDBKeyRange.only(id)))).filter(isRenderableAttachment);
+    const atts = deduplicateAttachments(await reqToPromise(attIdx.getAll(IDBKeyRange.only(id))));
     let sender = null;
     if (msg.senderId) {
       if (!senderCache.has(msg.senderId)) {
@@ -798,7 +799,7 @@ export async function queryMessages({
     if (threadKey && m.threadKey !== threadKey) continue;
     if (onlyEdited && getMeaningfulEditHistory(m).length === 0) continue;
 
-    const atts = (attsByMsg.get(m.messageId) || []).filter(isRenderableAttachment);
+    const atts = deduplicateAttachments(attsByMsg.get(m.messageId) || []);
     // Never surface pre-install empty unsent tombstones (no text & no renderable attachments) in Popup/query lists
     if (m.isUnsent && !hasRecoveredContent(m, atts)) continue;
     if (category) {
@@ -982,7 +983,7 @@ export async function getThreadTimeline(
     if (!m.isOutgoing && m.senderId && m.senderId !== '0' && !isSystemNoticeText(m.text)) {
       otherSenderIds.add(m.senderId);
     }
-    const atts = (attsByMsg.get(m.messageId) || []).filter(isRenderableAttachment);
+    const atts = deduplicateAttachments(attsByMsg.get(m.messageId) || []);
     const isRecoveredUnsent = Boolean(m.isUnsent && hasRecoveredContent(m, atts));
     if (isRecoveredUnsent) totalUnsentCount++;
 

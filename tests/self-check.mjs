@@ -8,6 +8,7 @@ import {
   ATTACHMENT_CATEGORY,
   ATTACHMENT_TYPE,
   buildMessengerThreadUrl,
+  deduplicateAttachments,
   extFromMime,
   extFromUrl,
   formatBreadcrumb,
@@ -313,5 +314,13 @@ const tombstoneAtt = { category: 'xma', attachmentType: 7, titleText: '', subtit
 assert.equal(isRenderableAttachment(tombstoneAtt), false, 'Tombstone XMA must not be renderable');
 assert.equal(hasRecoveredContent({ isUnsent: 1, text: null, hasAttachments: true }, [tombstoneAtt]), false, 'Pre-install tombstone XMA must not count as recovered');
 assert.equal(hasRecoveredContent({ isUnsent: 1, text: null, hasAttachments: true }, [{ category: 'xma', attachmentType: 7, titleText: 'Reel hay', actionUrl: 'https://instagram.com/reel/1' }]), true);
+
+// 18. Deduplicate Messenger ReStore XMA parent + attachment_items child (`<fbid>_item_0`)
+const dupXmas = deduplicateAttachments([
+  { attachmentFbid: '9001', category: 'xma', titleText: 'cecon123 - Overview', subtitleText: 'github.com', actionUrl: 'https://github.com/cecon123', previewBlobKey: 'b1' },
+  { attachmentFbid: '9001_item_0', category: 'xma', titleText: 'cecon123 - Overview', subtitleText: '', actionUrl: '', previewBlobKey: 'b2' },
+]);
+assert.equal(dupXmas.length, 1, 'Must collapse duplicate XMA child item into single parent card');
+assert.equal(dupXmas[0].subtitleText, 'github.com');
 
 console.log('ALL SELF-CHECKS PASSED ✓');
