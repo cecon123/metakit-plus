@@ -360,7 +360,7 @@ export function VaultApp() {
   const [onlyUnsentInChat, setOnlyUnsentInChat] = useState(false);
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
   const [chatSearch, setChatSearch] = useState('');
-  const [rightOpen, setRightOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(() => window.innerWidth >= 1180);
   const [rightView, setRightView] = useState('main');
   const [mediaTab, setMediaTab] = useState('media');
   const [mediaSubFilter, setMediaSubFilter] = useState('all');
@@ -404,6 +404,16 @@ export function VaultApp() {
     const t = settings?.theme || 'system';
     return t === 'dark' || (t !== 'light' && !window.matchMedia('(prefers-color-scheme: light)').matches);
   }, [settings?.theme]);
+
+  // Auto-collapse right panel when viewport narrows below 1180px so chat header never crowds
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 1180px)');
+    const onChange = (e) => {
+      if (e.matches) setRightOpen(false);
+    };
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
 
   // Initial hash parse
   useEffect(() => {
@@ -659,16 +669,23 @@ export function VaultApp() {
   const threadUrl = thread ? buildMessengerThreadUrl(thread.threadKey, thread.transportKey, platform) : '';
   const threadPath = thread ? formatMessengerPath(thread.threadKey, thread.transportKey, platform) : '';
 
-  const isGroup = Boolean(
-    thread &&
-    (thread.threadType === 2 ||
-      thread.threadType === 16 ||
-      (thread.name && (timeline?.items || []).some((x) => x.sender && !x.message.isOutgoing && x.sender.name && x.sender.name !== thread.name)))
-  );
+  const isGroup = useMemo(() => {
+    if (!thread) return false;
+    if (thread.threadType === 2 || thread.threadType === 16) return true;
+    if (thread.threadType === 1) return false;
+    const incomingSenders = new Set(
+      (timeline?.items || [])
+        .filter((x) => !x.message.isOutgoing && x.message.senderId && x.message.senderId !== '0')
+        .map((x) => x.message.senderId)
+    );
+    return incomingSenders.size > 1;
+  }, [thread, timeline?.items]);
 
-  // Month-grouped media for right panel drill-down
+  // Month-grouped media for right panel drill-down (only saved blobs so empty month headings never appear)
   const groupedMedia = useMemo(() => {
     const list = (timeline?.mediaAtts || []).filter(({ att }) => {
+      const hasBlob = Boolean(att.category === 'video' ? (att.previewBlobKey || att.blobKey) : att.blobKey);
+      if (!hasBlob) return false;
       if (mediaSubFilter === 'image') return att.category === 'image' || att.category === 'gif';
       if (mediaSubFilter === 'video') return att.category === 'video';
       return true;
@@ -764,9 +781,10 @@ export function VaultApp() {
             </div>
           ) : (
             visibleThreads.map((t) => {
+              const isGroupThread = t.threadType === 2 || t.threadType === 16;
               const prefix = t.lastMessageOutgoing
                 ? 'Bạn: '
-                : (t.lastSenderFirstName && t.lastSenderFirstName !== t.name.split(' ')[0] ? `${t.lastSenderFirstName}: ` : '');
+                : (isGroupThread && t.lastSenderFirstName ? `${t.lastSenderFirstName}: ` : '');
               return (
                 <div
                   key={t.threadKey}
@@ -833,7 +851,7 @@ export function VaultApp() {
                   <div className="chat-header-sub">
                     <span>{thread.totalCount} tin đã lưu · {thread.totalUnsentCount} đã thu hồi</span>
                     {platform === 'instagram' ? (
-                      <span className="e2ee-pill" style={{ color: '#E4405F' }}>
+                      <span className="e2ee-pill ig-pill">
                         <Instagram size={11} strokeWidth={2.2} />
                         Instagram
                       </span>
@@ -1009,9 +1027,9 @@ export function VaultApp() {
                       <div className="msg-avatar-slot">
                         {!sameAsNext && (
                           <Avatar
-                            name={sender?.name || thread.name}
-                            avatarUrl={sender?.avatarUrl || ''}
-                            seedKey={message.senderId || thread.threadKey}
+                            name={isGroup ? (sender?.name || thread.name) : thread.name}
+                            avatarUrl={isGroup ? (sender?.avatarUrl || '') : (thread.avatarUrl || sender?.avatarUrl || '')}
+                            seedKey={isGroup ? (message.senderId || thread.threadKey) : thread.threadKey}
                             size={28}
                           />
                         )}
@@ -1125,7 +1143,7 @@ export function VaultApp() {
                     <span className="fb-icon-btn">
                       {platform === 'instagram' ? <Instagram size={18} strokeWidth={2} /> : <MessageCircle size={18} strokeWidth={2} />}
                     </span>
-                    <span>{platform === 'instagram' ? 'Mở trên IG' : 'Mở trên FB'}</span>
+                    <span>{platform === 'instagram' ? 'Mở IG' : 'Mở chat'}</span>
                   </button>
                   <button
                     className="right-quick-item"
@@ -1167,11 +1185,11 @@ export function VaultApp() {
               >
                 <span className="right-menu-left">
                   <ImageIcon size={18} strokeWidth={2} />
-                  <span>File phương tiện, file và liên kết</span>
+                  <span>File phương tiện &amp; liên kết</span>
                 </span>
                 <span className="right-menu-right">
                   <span className="right-menu-count">
-                    {(timeline.mediaAtts.length + timeline.fileAtts.length + timeline.linkAtts.length) || ''}
+                    {(groupedMedia.flatAtts.length + timeline.fileAtts.length + timeline.linkAtts.length) || ''}
                   </span>
                   <ChevronRight size={16} strokeWidth={2} />
                 </span>
@@ -1465,7 +1483,7 @@ export function VaultApp() {
                 ['showInlineRecovered', 'Hiện nội dung gốc ngay trong bong bóng thu hồi'],
                 ['showMediaDownloadButtons', 'Hiện nút tải ảnh, video, story, voice'],
                 ['notifyBadge', 'Hiện số đếm tin thu hồi trên icon'],
-                ['autoFetchEnabled', 'Tự động fetch thêm tin cũ khi mở chat'],
+                ['autoFetchEnabled', 'Tự động tải thêm tin cũ khi mở chat'],
               ].map(([key, label]) => (
                 <div key={key} className="setting-row">
                   <span>{label}</span>
@@ -1481,7 +1499,7 @@ export function VaultApp() {
               ))}
 
               <div className="setting-row">
-                <span>Số trang tự fetch mỗi đoạn chat</span>
+                <span>Số trang tải trước mỗi đoạn chat</span>
                 <input
                   type="number"
                   min={1}
@@ -1537,8 +1555,10 @@ export function VaultApp() {
                   onChange={(e) => setDraftSettings({ ...draftSettings, maxStorageMB: e.target.value })}
                 />
               </div>
+            </div>
 
-              <div style={{ display: 'flex', gap: 8, paddingTop: 10, borderTop: '1px solid var(--fb-divider)' }}>
+            <div className="fb-modal-foot">
+              <div className="fb-modal-foot-secondary">
                 <button
                   className="fb-btn"
                   style={{ flex: 1 }}
@@ -1561,8 +1581,7 @@ export function VaultApp() {
                   Xóa toàn bộ
                 </button>
               </div>
-
-              <button className="fb-btn primary" style={{ width: '100%', marginTop: 4 }} onClick={saveDraftSettings}>
+              <button className="fb-btn primary" style={{ width: '100%' }} onClick={saveDraftSettings}>
                 Lưu cài đặt
               </button>
             </div>

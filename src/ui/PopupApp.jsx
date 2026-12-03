@@ -227,13 +227,28 @@ export function PopupApp() {
       <div className="popup-list">
         {items.length === 0 ? (
           <div className="fb-empty compact">
-            <RotateCcw size={24} strokeWidth={1.75} className="empty-ic" />
-            <div className="fb-empty-title">
-              {mode === 'unsent' ? 'Chưa có tin thu hồi' : 'Chưa có tin nhắn đã lưu'}
-            </div>
-            <div className="fb-empty-sub">
-              Mở Facebook, Messenger hoặc Instagram để tự động đồng bộ.
-            </div>
+            {search.trim() ? (
+              <>
+                <Search size={24} strokeWidth={1.75} className="empty-ic" />
+                <div className="fb-empty-title">Không tìm thấy kết quả</div>
+                <div className="fb-empty-sub">
+                  Không có tin nhắn khớp với &ldquo;{search.trim()}&rdquo;.
+                </div>
+                <button className="fb-btn sm" style={{ marginTop: 4 }} onClick={() => setSearch('')}>
+                  Xóa bộ lọc
+                </button>
+              </>
+            ) : (
+              <>
+                <RotateCcw size={24} strokeWidth={1.75} className="empty-ic" />
+                <div className="fb-empty-title">
+                  {mode === 'unsent' ? 'Chưa có tin thu hồi' : 'Chưa có tin nhắn đã lưu'}
+                </div>
+                <div className="fb-empty-sub">
+                  Mở Facebook, Messenger hoặc Instagram để tự động đồng bộ.
+                </div>
+              </>
+            )}
           </div>
         ) : (
           items.map(({ message, attachments, sender, thread }) => {
@@ -272,17 +287,20 @@ export function PopupApp() {
                     </span>
                   </div>
 
-                  <div className={`popup-snippet ${message.text ? 'has-text' : ''}`}>
-                    {Boolean(message.isUnsent) && (
-                      <RotateCcw size={12} strokeWidth={2.2} className="unsent-ic" />
-                    )}
-                    {message.text ? (
-                      <span className="ellipsis">{message.text}</span>
-                    ) : attachments?.length ? (
-                      <AttachmentSnippet atts={attachments} />
-                    ) : (
-                      <span className="ellipsis">Thu hồi trước khi cài extension</span>
-                    )}
+                  <div className="popup-row-mid">
+                    <div className={`popup-snippet ${message.text ? 'has-text' : ''}`}>
+                      {Boolean(message.isUnsent) && (
+                        <RotateCcw size={12} strokeWidth={2.2} className="unsent-ic" />
+                      )}
+                      {message.text ? (
+                        <span className="ellipsis">{message.text}</span>
+                      ) : attachments?.length ? (
+                        <AttachmentSnippet atts={attachments} />
+                      ) : (
+                        <span className="ellipsis">Thu hồi trước khi cài extension</span>
+                      )}
+                    </div>
+                    <MediaThumb attachments={attachments} />
                   </div>
 
                   <div className="popup-path-bar">
@@ -299,8 +317,6 @@ export function PopupApp() {
                     </button>
                   </div>
                 </div>
-
-                <MediaThumb attachments={attachments} />
               </div>
             );
           })

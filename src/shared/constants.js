@@ -142,7 +142,16 @@ export function formatBreadcrumb(threadName, senderName, isOutgoing = false) {
   return t || s || 'Cuộc trò chuyện';
 }
 
-const AVATAR_PALETTE = ['#3B5998', '#2D6CDF', '#1D7A85', '#2E7D5B', '#4A607A', '#5C6B7A', '#3D6E70', '#386796'];
+const AVATAR_PALETTE = [
+  '#2563EB', // Cobalt Blue
+  '#0D9488', // Deep Teal
+  '#059669', // Emerald
+  '#B45309', // Warm Ochre
+  '#C2410C', // Terracotta
+  '#7C3AED', // Violet
+  '#4F46E5', // Indigo
+  '#BE185D', // Berry Rose
+];
 
 export function isValidHttpUrl(url) {
   return typeof url === 'string' && /^https?:\/\//i.test(url.trim());
@@ -157,8 +166,11 @@ export function isSystemNoticeText(text) {
 
 export function avatarColorForKey(key) {
   const str = String(key || '0');
-  let h = 0;
-  for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0;
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
   return AVATAR_PALETTE[h % AVATAR_PALETTE.length];
 }
 
