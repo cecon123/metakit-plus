@@ -675,7 +675,7 @@ export function VaultApp() {
         isUnsent: Boolean(i.message.isUnsent),
         unsentAt: i.message.isUnsent ? formatTimestamp(i.message.unsentTimestampMs) : null,
         text: i.message.text,
-        editHistory: i.message.editHistory,
+        editHistory: getMeaningfulEditHistory(i.message),
         attachments: i.attachments.map((a) => ({
           category: a.category,
           filename: a.filename,
@@ -728,6 +728,7 @@ export function VaultApp() {
     setBackupStatus('Đang khôi phục & gộp dữ liệu...');
     try {
       const res = await importVaultBackup(file);
+      await sendBg({ type: 'REFRESH_BADGE' });
       await refreshAll();
       setBackupStatus(`Đã gộp ${res.messages} tin nhắn, ${res.threads} hội thoại${res.blobs ? `, ${res.blobs} tệp media` : ''}.`);
     } catch (err) {
@@ -1607,7 +1608,12 @@ export function VaultApp() {
         <div className="fb-modal-backdrop open" onClick={(e) => e.target === e.currentTarget && setSettingsOpen(false)}>
           <div className="fb-modal">
             <div className="fb-modal-head">
-              <h3>Cài đặt Metakit+</h3>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <h3>Cài đặt Metakit+</h3>
+                {typeof chrome !== 'undefined' && chrome.runtime?.getManifest?.()?.version && (
+                  <span className="popup-ver">v{chrome.runtime.getManifest().version}</span>
+                )}
+              </div>
               <button className="fb-icon-btn sm" onClick={() => setSettingsOpen(false)} aria-label="Đóng">
                 <X size={16} strokeWidth={2.2} />
               </button>

@@ -629,7 +629,7 @@ export async function getMessagesBatch(messageIds) {
   for (const id of messageIds) {
     const msg = await reqToPromise(msgStore.get(id));
     if (!msg) continue;
-    const atts = await reqToPromise(attIdx.getAll(IDBKeyRange.only(id)));
+    const atts = (await reqToPromise(attIdx.getAll(IDBKeyRange.only(id)))).filter(isRenderableAttachment);
     let sender = null;
     if (msg.senderId) {
       if (!senderCache.has(msg.senderId)) {
@@ -982,7 +982,7 @@ export async function getThreadTimeline(
     if (!m.isOutgoing && m.senderId && m.senderId !== '0' && !isSystemNoticeText(m.text)) {
       otherSenderIds.add(m.senderId);
     }
-    const atts = attsByMsg.get(m.messageId) || [];
+    const atts = (attsByMsg.get(m.messageId) || []).filter(isRenderableAttachment);
     const isRecoveredUnsent = Boolean(m.isUnsent && hasRecoveredContent(m, atts));
     if (isRecoveredUnsent) totalUnsentCount++;
 
@@ -997,7 +997,7 @@ export async function getThreadTimeline(
     }
 
     if (onlyUnsent && !isRecoveredUnsent) continue;
-    if (onlyEdited && !(m.editHistory && m.editHistory.length > 0)) continue;
+    if (onlyEdited && getMeaningfulEditHistory(m).length === 0) continue;
 
     const sender = contactsMap.get(m.senderId) || null;
     if (q) {

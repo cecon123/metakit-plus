@@ -1818,8 +1818,9 @@
     const dlBtn = document.createElement('button');
     dlBtn.className = 'btn';
     dlBtn.appendChild(makeSvg('download', 17));
+    let defaultLabel = 'Tải ảnh HD';
     const dlTxt = document.createElement('span');
-    dlTxt.textContent = 'Tải ảnh HD';
+    dlTxt.textContent = defaultLabel;
     dlBtn.appendChild(dlTxt);
     dlBtn.addEventListener('click', async (ev) => {
       ev.stopPropagation();
@@ -1830,10 +1831,10 @@
         dlTxt.textContent = 'Đã tải xuống';
         setTimeout(() => {
           dlBtn.classList.remove('done');
-          dlTxt.textContent = 'Tải ảnh HD';
+          dlTxt.textContent = defaultLabel;
         }, 1600);
       } else {
-        dlTxt.textContent = 'Tải ảnh HD';
+        dlTxt.textContent = defaultLabel;
       }
     });
 
@@ -1845,8 +1846,11 @@
     img.className = 'photo';
     img.alt = baseName || 'Avatar HD';
     const updateDims = () => {
-      if (img.naturalWidth && img.naturalHeight && dlTxt.textContent === 'Tải ảnh HD') {
-        dlTxt.textContent = `Tải ảnh HD · ${img.naturalWidth}×${img.naturalHeight}`;
+      if (img.naturalWidth && img.naturalHeight) {
+        defaultLabel = `Tải ảnh HD · ${img.naturalWidth}×${img.naturalHeight}`;
+        if (dlTxt.textContent.startsWith('Tải ảnh HD')) {
+          dlTxt.textContent = defaultLabel;
+        }
       }
     };
     img.addEventListener('load', updateDims);

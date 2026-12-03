@@ -180,6 +180,10 @@ async function handleMessage(msg) {
     case 'GET_STATS':
       return getStats();
 
+    case 'REFRESH_BADGE':
+      await refreshBadge();
+      return { ok: true };
+
     case 'QUERY_MESSAGES':
       return queryMessages(msg.filters || {});
 
