@@ -280,14 +280,27 @@ export async function upsertBatch({ messages = [], attachments = [], threads = [
         }
       }
 
-      // Replace stale optimistic message (where messageId === offlineThreadingId) when server-confirmed message arrives!
-      if (!supersededOldId && incoming.offlineThreadingId && incoming.messageId !== incoming.offlineThreadingId) {
-        const optRow = await reqToPromise(msgStore.get(incoming.offlineThreadingId));
+      // Replace stale optimistic message (same offlineThreadingId — whether messageId === offlineThreadingId or IG client temp id!)
+      if (!supersededOldId && !incoming.isUnsent && incoming.offlineThreadingId) {
+        let optRow =
+          incoming.messageId !== incoming.offlineThreadingId
+            ? await reqToPromise(msgStore.get(incoming.offlineThreadingId))
+            : null;
+        if (!optRow && incoming.threadKey) {
+          const threadRows = await reqToPromise(
+            msgStore.index('threadKey').getAll(IDBKeyRange.only(incoming.threadKey))
+          );
+          optRow = threadRows.find(
+            (r) => r.messageId !== incoming.messageId && r.offlineThreadingId === incoming.offlineThreadingId
+          ) || null;
+        }
         if (optRow && optRow.messageId !== incoming.messageId) {
           if (!existing) {
             existing = {
               ...optRow,
               messageId: incoming.messageId,
+              isUnsent: 0,
+              unsentTimestampMs: 0,
             };
           }
           supersededOldId = optRow.messageId;
@@ -612,14 +625,65 @@ export function hasRecoveredContent(msg, atts = []) {
   return Array.isArray(atts) && atts.length > 0;
 }
 
+// Collapse stale optimistic duplicates (same offlineThreadingId, or legacy IG optimistic send-echoes)
+export function deduplicateMessages(rows) {
+  if (!Array.isArray(rows) || rows.length <= 1) return rows || [];
+  // 1. Pick canonical row per offlineThreadingId
+  const bestByOtid = new Map();
+  for (const m of rows) {
+    if (!m?.offlineThreadingId) continue;
+    const key = `${m.threadKey || ''}::${m.offlineThreadingId}`;
+    const prev = bestByOtid.get(key);
+    if (!prev) {
+      bestByOtid.set(key, m);
+      continue;
+    }
+    const prevConfirmed = prev.messageId !== prev.offlineThreadingId && !prev.isUnsent;
+    const curConfirmed = m.messageId !== m.offlineThreadingId && !m.isUnsent;
+    if (curConfirmed && !prevConfirmed) {
+      bestByOtid.set(key, m);
+    } else if (curConfirmed === prevConfirmed) {
+      if (m.messageId !== m.offlineThreadingId && prev.messageId === prev.offlineThreadingId) {
+        bestByOtid.set(key, m);
+      } else if ((m.updatedAt || 0) > (prev.updatedAt || 0)) {
+        bestByOtid.set(key, m);
+      }
+    }
+  }
+
+  // 2. Collect alive outgoing IG messages to drop legacy false-unsent optimistic echoes
+  const aliveIgOut = rows.filter(
+    (m) => m && m.platform === 'instagram' && m.isOutgoing && !m.isUnsent && m.text
+  );
+
+  return rows.filter((m) => {
+    if (!m) return false;
+    if (m.offlineThreadingId) {
+      const winner = bestByOtid.get(`${m.threadKey || ''}::${m.offlineThreadingId}`);
+      if (winner && winner.messageId !== m.messageId) return false;
+    }
+    if (m.platform === 'instagram' && m.isUnsent && m.isOutgoing && m.text) {
+      const hasAliveTwin = aliveIgOut.some(
+        (a) =>
+          a.messageId !== m.messageId &&
+          a.threadKey === m.threadKey &&
+          a.text === m.text &&
+          Math.abs((a.timestampMs || 0) - (m.timestampMs || 0)) <= 120_000
+      );
+      if (hasAliveTwin && Math.abs((m.unsentTimestampMs || m.timestampMs || 0) - (m.timestampMs || 0)) <= 120_000) {
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
 export async function getStats() {
   const db = await openDB();
   const tx = db.transaction(['messages', 'attachments', 'media_blobs', 'threads'], 'readonly');
-  const totalMessages = await reqToPromise(tx.objectStore('messages').count());
-  const allUnsent = await reqToPromise(
-    tx.objectStore('messages').index('isUnsent').getAll(IDBKeyRange.only(1))
-  );
-  const unsentCount = allUnsent.filter((m) => hasRecoveredContent(m)).length;
+  const allMsgs = deduplicateMessages(await reqToPromise(tx.objectStore('messages').getAll()));
+  const totalMessages = allMsgs.length;
+  const unsentCount = allMsgs.filter((m) => m.isUnsent && hasRecoveredContent(m)).length;
   const totalAttachments = await reqToPromise(tx.objectStore('attachments').count());
   const totalThreads = await reqToPromise(tx.objectStore('threads').count());
 
@@ -661,16 +725,18 @@ export async function queryMessages({
   const contactsMap = new Map(contactsArr.map((c) => [c.id, c]));
   const threadsMap = new Map(threadsArr.map((t) => [t.threadKey, t]));
 
-  // Load matching messages sorted newest first
+  // Load matching messages sorted newest first (deduplicated against optimistic/IG echoes)
+  const allMsgsRaw = await reqToPromise(msgStore.getAll());
+  const allMsgsClean = deduplicateMessages(allMsgsRaw);
   let rows;
   if (onlyUnsent) {
-    rows = await reqToPromise(msgStore.index('isUnsent').getAll(IDBKeyRange.only(1)));
+    rows = allMsgsClean.filter((m) => m.isUnsent);
     rows.sort((a, b) => (b.unsentTimestampMs || b.timestampMs) - (a.unsentTimestampMs || a.timestampMs));
   } else if (threadKey) {
-    rows = await reqToPromise(msgStore.index('threadKey').getAll(IDBKeyRange.only(threadKey)));
+    rows = allMsgsClean.filter((m) => m.threadKey === threadKey);
     rows.sort((a, b) => b.timestampMs - a.timestampMs);
   } else {
-    rows = await reqToPromise(msgStore.getAll());
+    rows = [...allMsgsClean];
     rows.sort((a, b) => b.timestampMs - a.timestampMs);
   }
 
@@ -737,19 +803,10 @@ export async function queryMessages({
   }
 
   // Build thread summary list for sidebar (with platform, transportKey, last preview & unsent counts)
-  const allMsgsForThreads = onlyUnsent || threadKey ? await reqToPromise(msgStore.getAll()) : rows;
-  // Deduplicate optimistic rows that already have a confirmed sibling with the same offlineThreadingId
-  const confirmedOtids = new Set(
-    allMsgsForThreads
-      .filter((m) => m.offlineThreadingId && m.messageId !== m.offlineThreadingId)
-      .map((m) => m.offlineThreadingId)
-  );
+  const allMsgsForThreads = allMsgsClean;
   const threadCounts = new Map();
   for (const m of allMsgsForThreads) {
     if (!m.threadKey) continue;
-    if (m.offlineThreadingId && m.messageId === m.offlineThreadingId && confirmedOtids.has(m.offlineThreadingId)) {
-      continue;
-    }
     let cur = threadCounts.get(m.threadKey);
     if (!cur) {
       cur = {
@@ -851,15 +908,7 @@ export async function getThreadTimeline(
   const rawAll = await reqToPromise(
     msgStore.index('threadKey').getAll(IDBKeyRange.only(threadKey))
   );
-  // Filter out stale optimistic duplicates when server-confirmed sibling exists
-  const confirmedOtids = new Set(
-    rawAll
-      .filter((m) => m.offlineThreadingId && m.messageId !== m.offlineThreadingId)
-      .map((m) => m.offlineThreadingId)
-  );
-  const rawMsgs = rawAll.filter(
-    (m) => !(m.offlineThreadingId && m.messageId === m.offlineThreadingId && confirmedOtids.has(m.offlineThreadingId))
-  );
+  const rawMsgs = deduplicateMessages(rawAll);
   rawMsgs.sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0));
 
   const threadAtts = await reqToPromise(

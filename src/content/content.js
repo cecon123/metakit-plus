@@ -1059,6 +1059,26 @@
     return slug ? `${prefix}_${slug}_${stamp}` : `${prefix}_${stamp}`;
   }
 
+  const FB_UI_NON_AUTHOR_RE = /^(Tìm bạn bè|Bạn bè|Trang chủ|Bảng feed|Kỷ niệm|Đã lưu|Nhóm|Video|Reels|Marketplace|Chơi game|Chiến dịch|Tin|Stories|Xem thêm|Ẩn bớt|Bình luận|Chia sẻ|Thích|Trả lời|Theo dõi|Đang theo dõi|Hủy theo dõi|Nhắn tin|Gửi|Ảnh này nằm trong|Tác giả|Fan cứng|Người đóng góp hàng đầu|Quản trị viên|Người kiểm duyệt|Được tài trợ|Sponsored|Follow|Following|Like|Reply|Comment|Share|See more|Home|Friends|Groups|Saved|Memories|Feeds|Author|Top fan|Admin|Moderator)$/i;
+  const FB_NON_PROFILE_HREF_RE = /^\/?(friends|watch|marketplace|gaming|bookmarks|notifications|messages|stories|hashtag|events|saved|memories|feeds|reels\/?$|groups\/feed|photo|photos|reel\/|videos\/|sharer|l\.php)/i;
+
+  function parseFacebookCommentAriaAuthor(aria) {
+    if (!aria || typeof aria !== 'string') return '';
+    // Vietnamese: "Bình luận của Nguyễn Văn A 2 giờ trước", "Phản hồi của Trần B vừa xong"
+    // English: "Comment by John Doe 2 hours ago", "Reply by Jane Smith an hour ago"
+    const m = /^(?:Bình luận của|Phản hồi của|Comment by|Reply by)\s+(.+)$/i.exec(aria.trim());
+    if (!m) return '';
+    let name = m[1]
+      .replace(/\s+(?:vào\s+lúc\s+|khoảng\s+|about\s+)?(?:\d+\s*(?:giây|phút|giờ|ngày|tuần|tháng|năm|s|m|h|d|w|y|seconds?|minutes?|hours?|days?|weeks?|months?|years?)\s*(?:trước|ago)?|vừa xong|just now|hôm qua|yesterday|an?\s+(?:minute|hour|day|week|month|year)\s+ago).*$/i, '')
+      .replace(/\s+dưới\s+bình\s+luận\s+của.*$/i, '')
+      .replace(/\s+to\s+.*?'s\s+comment.*$/i, '')
+      .trim();
+    if (name.length >= 2 && name.length <= 48 && !FB_UI_NON_AUTHOR_RE.test(name)) {
+      return name;
+    }
+    return '';
+  }
+
   function extractAuthorFromScope(el) {
     if (!el) return '';
     if (IS_INSTAGRAM) {
@@ -1079,12 +1099,24 @@
       return '';
     }
 
-    // Facebook: check enclosing article / modal / photo viewer right panel
-    const scope = el.closest?.('[role="article"], [role="dialog"]') || document;
-    const candidates = scope.querySelectorAll('h2 a, h3 a, h4 a, strong a, a[role="link"] strong, a[role="link"] span');
+    // Facebook: NEVER fall back to document (would grab sidebar nav like "Tìm bạn bè"!).
+    // 1. Check nearest enclosing comment/post [role="article"] aria-label first (100% accurate for comments!)
+    const article = el.closest?.('[role="article"]');
+    if (article) {
+      const fromAria = parseFacebookCommentAriaAuthor(article.getAttribute('aria-label') || '');
+      if (fromAria) return fromAria;
+    }
+
+    // 2. Search profile links strictly inside nearest article / dialog / main (never nav/banner/complementary)
+    const scope = article || el.closest?.('[role="dialog"], [role="main"]');
+    if (!scope) return '';
+    const candidates = scope.querySelectorAll('h2 a[href], h3 a[href], h4 a[href], strong a[href], a[role="link"][href]');
     for (const c of candidates) {
+      if (c.closest('[role="navigation"], [role="banner"], [role="complementary"]')) continue;
+      const href = (c.getAttribute('href') || '').replace(/^https?:\/\/[^/]+/, '');
+      if (!href || href === '#' || FB_NON_PROFILE_HREF_RE.test(href)) continue;
       const txt = (c.textContent || '').trim();
-      if (txt.length >= 2 && txt.length <= 42 && !/^(Xem thêm|Bình luận|Chia sẻ|Thích|Trả lời|Ảnh này nằm trong)/i.test(txt)) {
+      if (txt.length >= 2 && txt.length <= 42 && !FB_UI_NON_AUTHOR_RE.test(txt) && !/^\d+[,.]?\d*\s*[KkMm]?$/.test(txt)) {
         return txt;
       }
     }
@@ -1563,6 +1595,23 @@
     return false;
   }
 
+  const videoTagWaiters = new Map(); // reqId -> resolve()
+  let lastTagVideoPing = 0;
+  function requestTagVideosNow() {
+    const reqId = `tv_${++reqSeq}`;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        videoTagWaiters.delete(reqId);
+        resolve();
+      }, 600);
+      videoTagWaiters.set(reqId, () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      window.postMessage({ source: MSG_SRC_ISO, type: 'TAG_VIDEOS_NOW', reqId }, '*');
+    });
+  }
+
   let floatHost = null;
   let floatPill = null;
   let floatIconSlot = null;
@@ -1583,12 +1632,12 @@
         position: fixed;
         top: 0;
         left: 0;
-        width: 32px;
-        height: 32px;
+        width: var(--mk-size, 32px);
+        height: var(--mk-size, 32px);
         padding: 0;
         border-radius: 50%;
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        background: rgba(18, 18, 18, 0.46);
+        border: 0;
+        background: rgba(24, 25, 26, 0.54);
         backdrop-filter: blur(8px);
         -webkit-backdrop-filter: blur(8px);
         color: rgba(255, 255, 255, 0.94);
@@ -1600,43 +1649,41 @@
         pointer-events: none;
         opacity: 0;
         transform: translate3d(-9999px, -9999px, 0) scale(0.94);
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
         user-select: none;
-        transition: opacity 140ms cubic-bezier(0.23, 1, 0.32, 1), background-color 130ms ease, border-color 130ms ease;
+        transition: opacity 140ms cubic-bezier(0.23, 1, 0.32, 1), background-color 130ms ease;
       }
       .mk-pill.visible {
         opacity: 1;
         pointer-events: auto;
       }
       .mk-pill:hover {
-        background: rgba(18, 18, 18, 0.76);
-        border-color: rgba(255, 255, 255, 0.24);
+        background: rgba(24, 25, 26, 0.80);
         color: #FFFFFF;
       }
       .mk-pill:active {
         filter: brightness(0.9);
       }
       .mk-pill.done {
-        background: rgba(46, 125, 50, 0.85);
-        border-color: rgba(255, 255, 255, 0.22);
+        background: rgba(34, 139, 64, 0.88);
       }
       .mk-pill[data-tip]::after {
         content: attr(data-tip);
         position: absolute;
         bottom: calc(100% + 8px);
         right: 0;
-        background: #E4E6EB;
-        color: #1C1E21;
-        font-size: 12.5px;
-        font-weight: 600;
+        background: rgba(24, 25, 26, 0.90);
+        color: #F0F2F5;
+        font-size: 12px;
+        font-weight: 500;
         line-height: 16px;
-        padding: 6px 10px;
-        border-radius: 8px;
+        padding: 5px 9px;
+        border-radius: 6px;
         white-space: nowrap;
         pointer-events: none;
         opacity: 0;
         transform: translateY(3px) scale(0.96);
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.34);
         transition: opacity 120ms cubic-bezier(0.23, 1, 0.32, 1) 140ms, transform 120ms cubic-bezier(0.23, 1, 0.32, 1) 140ms;
       }
       .mk-pill.tip-left[data-tip]::after {
@@ -1697,7 +1744,7 @@
         if (t.kind === 'voice') {
           ok = await downloadVoiceFromElement(t.el);
         } else if (t.kind === 'video') {
-          let vidUrl = t.url;
+          let vidUrl = t.url || t.el?.getAttribute?.('data-fbus-vid-url') || '';
           if (IS_INSTAGRAM && (!vidUrl || !/^https?:\/\//i.test(vidUrl))) {
             const scope = t.el.closest?.('article, [role="dialog"], section') || document.body;
             const info = findActiveInstagramPostMedia(scope);
@@ -1707,6 +1754,13 @@
               isVideoHint: true,
             });
             if (resolved?.url) vidUrl = resolved.url;
+          } else if (!IS_INSTAGRAM && (!vidUrl || !/^https?:\/\//i.test(vidUrl))) {
+            await requestTagVideosNow();
+            vidUrl =
+              t.el?.getAttribute?.('data-fbus-vid-url') ||
+              t.el?.closest?.('[data-fbus-vid-url]')?.getAttribute?.('data-fbus-vid-url') ||
+              t.el?.querySelector?.('[data-fbus-vid-url]')?.getAttribute?.('data-fbus-vid-url') ||
+              '';
           }
           if (vidUrl) {
             ok = await downloadRemoteMedia(vidUrl, buildReadableBaseName(`${prefix}_video`, author), 'mp4', 'video/mp4');
@@ -1804,8 +1858,8 @@
     return { left, top, right, bottom };
   }
 
-  // If our target corner overlaps a native FB/IG overlay button (e.g. Reels top-left 🔊 Volume or IG bottom-left 👤 Tag),
-  // slide cleanly right beside it with an 8px gap instead of stacking on top of it!
+  // If our target corner overlaps a native FB/IG overlay button (e.g. Reels top-left 40x40 🔇 Volume or IG bottom-left 👤 Tag),
+  // slide cleanly right beside it with an 8px gap AND match its exact diameter & vertical center so it looks 100% native!
   function avoidNativeButtonCollision(x, y, pillSize, box, alignLeft) {
     const cx = x + pillSize / 2;
     const cy = y + pillSize / 2;
@@ -1817,13 +1871,14 @@
       const br = nativeBtn.getBoundingClientRect();
       // Only treat compact corner icon buttons (18px..56px) as collision targets, never full-frame video click overlays!
       if (br.width < 18 || br.width > 56 || br.height < 18 || br.height > 56) continue;
-      const nextX = alignLeft ? br.right + 8 : br.left - pillSize - 8;
-      const nextY = br.top + (br.height - pillSize) / 2;
-      if (nextX >= box.left + 4 && nextX + pillSize <= box.right - 4) {
-        return { x: nextX, y: nextY };
+      const matchedSize = Math.max(32, Math.min(40, Math.round(Math.min(br.width, br.height))));
+      const nextX = alignLeft ? br.right + 8 : br.left - matchedSize - 8;
+      const nextY = br.top + (br.height - matchedSize) / 2;
+      if (nextX >= box.left + 4 && nextX + matchedSize <= box.right - 4) {
+        return { x: nextX, y: nextY, size: matchedSize };
       }
     }
-    return { x, y };
+    return { x, y, size: pillSize };
   }
 
   function positionFloatPill(target) {
@@ -1834,7 +1889,7 @@
       hideFloatPillNow();
       return;
     }
-    const pillSize = 32;
+    let pillSize = 32;
     const pad = 12;
     let x;
     let y;
@@ -1867,6 +1922,7 @@
     const nudged = avoidNativeButtonCollision(x, y, pillSize, box, alignLeft);
     x = nudged.x;
     y = nudged.y;
+    pillSize = nudged.size;
 
     // Only show if that true corner is genuinely visible inside the viewport & scroll clip container
     const minTop = IS_INSTAGRAM ? 4 : 60;
@@ -1878,6 +1934,12 @@
     ) {
       hideFloatPillNow();
       return;
+    }
+    floatPill.style.setProperty('--mk-size', `${pillSize}px`);
+    const desiredIconSize = pillSize >= 38 ? 18 : 16;
+    if (floatIconSlot && floatPill.dataset.busy !== '1' && floatPill.dataset.iconSize !== String(desiredIconSize)) {
+      floatPill.dataset.iconSize = String(desiredIconSize);
+      floatIconSlot.replaceChildren(makeSvg(IS_INSTAGRAM ? 'downloadIg' : 'download', desiredIconSize));
     }
     floatPill.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0) scale(1)`;
     floatPill.classList.add('visible');
@@ -1953,7 +2015,7 @@
       return null;
     }
 
-    // 2. Video (CoreVideoPlayer HD mp4 OR direct https:// <video>)
+    // 2. Video (CoreVideoPlayer HD mp4 OR live <video> including SPA-navigated Reels/Watch!)
     for (const el of stack) {
       const vidHolder = el.closest?.('[data-fbus-vid-url]');
       if (vidHolder && !vidHolder.closest('[role="log"]')) {
@@ -1964,15 +2026,28 @@
             el: vidHolder,
             url: vidHolder.getAttribute('data-fbus-vid-url'),
             id: vidHolder.getAttribute('data-fbus-vid-id') || '',
-            label: 'Tải video HD',
+            label: 'Tải video',
           };
         }
       }
-      if (el.tagName === 'VIDEO') {
+      if (el.tagName === 'VIDEO' && !el.closest('[role="log"]')) {
         const src = el.currentSrc || el.src || '';
         const r = el.getBoundingClientRect();
-        if (r.width >= 140 && r.height >= 100 && (/^https?:\/\//i.test(src) || IS_INSTAGRAM)) {
-          return { kind: 'video', el, url: /^https?:\/\//i.test(src) ? src : '', id: '', label: 'Tải video HD' };
+        if (r.width >= 140 && r.height >= 100) {
+          const taggedUrl = el.getAttribute('data-fbus-vid-url') || '';
+          if (!IS_INSTAGRAM && !taggedUrl && Date.now() - lastTagVideoPing > 400) {
+            lastTagVideoPing = Date.now();
+            window.postMessage({ source: MSG_SRC_ISO, type: 'TAG_VIDEOS_NOW' }, '*');
+          }
+          if (taggedUrl || /^https?:\/\//i.test(src) || IS_INSTAGRAM || src.startsWith('blob:')) {
+            return {
+              kind: 'video',
+              el,
+              url: taggedUrl || (/^https?:\/\//i.test(src) ? src : ''),
+              id: el.getAttribute('data-fbus-vid-id') || '',
+              label: 'Tải video',
+            };
+          }
         }
       }
     }
@@ -2033,7 +2108,7 @@
         const changed = !floatTarget || floatTarget.el !== hit.el || floatTarget.url !== hit.url;
         floatTarget = hit;
         if (changed && floatPill.dataset.busy !== '1') {
-          const tip = hit.kind === 'video' ? 'Tải video HD (.mp4)' : (hit.kind === 'voice' ? 'Tải tin nhắn thoại' : 'Tải ảnh gốc');
+          const tip = hit.kind === 'video' ? 'Tải video' : (hit.kind === 'voice' ? 'Tải tin nhắn thoại' : 'Tải ảnh');
           floatPill.setAttribute('data-tip', tip);
           floatPill.setAttribute('aria-label', tip);
         }
@@ -2093,6 +2168,13 @@
           if (onStories) {
             attachStoryDownloadButton();
           }
+          // Instant tagging when SPA mounts a <video> (e.g. clicking a Reel from Newsfeed without reload!)
+          if (!IS_INSTAGRAM && (node.tagName === 'VIDEO' || node.querySelector?.('video'))) {
+            if (Date.now() - lastTagVideoPing > 250) {
+              lastTagVideoPing = Date.now();
+              window.postMessage({ source: MSG_SRC_ISO, type: 'TAG_VIDEOS_NOW' }, '*');
+            }
+          }
           shouldCheckToolbars = true;
         }
       }
@@ -2135,6 +2217,12 @@
       if (fn) {
         igMediaWaiters.delete(ev.data.reqId);
         fn(ev.data.result || null);
+      }
+    } else if (type === 'VIDEOS_TAGGED' && ev.data.reqId) {
+      const fn = videoTagWaiters.get(ev.data.reqId);
+      if (fn) {
+        videoTagWaiters.delete(ev.data.reqId);
+        fn();
       }
     }
   });

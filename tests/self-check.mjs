@@ -23,6 +23,7 @@ import {
   sanitizeDownloadFilename,
 } from '../src/shared/constants.js';
 import {
+  deduplicateMessages,
   mergeAttachmentRecord,
   mergeMessageRecord,
 } from '../src/shared/db.js';
@@ -259,5 +260,17 @@ assert.equal(isValidHttpUrl(''), false);
 assert.equal(isSystemNoticeText('Tin nhắn và cuộc gọi được bảo mật bằng tính năng mã hóa đầu cuối.'), true);
 assert.equal(isSystemNoticeText('Messages and calls are secured with end-to-end encryption.'), true);
 assert.equal(isSystemNoticeText('Hello anh em'), false);
+
+// 14. Instagram optimistic send duplicate & false-unsend echo deduplication
+const t0 = 1796267520000;
+const deduped = deduplicateMessages([
+  { messageId: 'client:1', offlineThreadingId: 'otid_9', threadKey: 'ig_t1', platform: 'instagram', isOutgoing: true, isUnsent: 1, text: 'hi', timestampMs: t0, unsentTimestampMs: t0 + 1000 },
+  { messageId: 'client:2', offlineThreadingId: '', threadKey: 'ig_t1', platform: 'instagram', isOutgoing: true, isUnsent: 1, text: 'hi', timestampMs: t0 + 200, unsentTimestampMs: t0 + 1500 },
+  { messageId: 'srv_9', offlineThreadingId: 'otid_9', threadKey: 'ig_t1', platform: 'instagram', isOutgoing: true, isUnsent: 0, text: 'hi', timestampMs: t0 + 500 },
+  { messageId: 'srv_real_unsent', offlineThreadingId: 'otid_8', threadKey: 'ig_t1', platform: 'instagram', isOutgoing: false, isUnsent: 1, text: 'tin thu hồi thật', timestampMs: t0 - 60000, unsentTimestampMs: t0 },
+]);
+assert.equal(deduped.length, 2, 'Must collapse IG optimistic duplicates while keeping confirmed + real unsent');
+assert.ok(deduped.some((m) => m.messageId === 'srv_9' && !m.isUnsent));
+assert.ok(deduped.some((m) => m.messageId === 'srv_real_unsent' && m.isUnsent === 1));
 
 console.log('ALL SELF-CHECKS PASSED ✓');

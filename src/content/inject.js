@@ -955,13 +955,28 @@
       // Pass 3: Messages & Attachments (SlideMessage)
       const aliveNow = new Set();
       const aliveThreadKeys = new Set();
+      const aliveOtids = new Set();
+      const aliveOutgoingSigs = [];
       for (const id of ids) {
         try {
           const rec = src.get(id);
           if (!rec || rec.__typename !== 'SlideMessage') continue;
           const mid = String(rec.message_id || rec.id || '');
           if (!mid) continue;
+          const otid = String(rec.offline_threading_id || '');
+          const isOptimistic =
+            String(id).startsWith('client:') ||
+            mid.startsWith('client:') ||
+            Boolean(rec.is_optimistic) ||
+            rec.send_status === 'SENDING' ||
+            rec.send_status === 'PENDING' ||
+            (otid && mid === otid);
+          if (isOptimistic) {
+            if (otid) aliveOtids.add(otid);
+            continue;
+          }
           aliveNow.add(mid);
+          if (otid) aliveOtids.add(otid);
 
           const rawThread = String(rec.thread_fbid || '');
           const threadKey = igThreadFbidToKey.get(rawThread) || rawThread;
@@ -988,7 +1003,19 @@
           }
 
           const isOutgoing = Boolean(selfUserId && senderId && senderId === selfUserId);
-          igKnownMsgs.set(mid, { threadKey, senderId, timestampMs: tsMs, isOutgoing });
+          if (isOutgoing && !isUnsent && text) {
+            aliveOutgoingSigs.push({ threadKey, text, tsMs });
+          }
+          const prevKnown = igKnownMsgs.get(mid);
+          igKnownMsgs.set(mid, {
+            threadKey,
+            senderId,
+            timestampMs: tsMs,
+            isOutgoing,
+            otid,
+            text: text || prevKnown?.text || '',
+            firstSeenAt: prevKnown?.firstSeenAt || Date.now(),
+          });
 
           pending.messages.set(mid, {
             messageId: mid,
@@ -999,7 +1026,7 @@
             isAdminMessage,
             isUnsent,
             unsentTimestampMs: isUnsent ? Date.now() : 0,
-            offlineThreadingId: String(rec.offline_threading_id || ''),
+            offlineThreadingId: otid,
             editCount: Array.isArray(rec.slide_edit_history?.__refs) ? rec.slide_edit_history.__refs.length : 0,
             transportKey: 'FBBroker',
             platform: 'instagram',
@@ -1185,10 +1212,27 @@
       }
 
       // Pass 4: Detect messages that vanished from an actively mounted IG thread (unsent on IG!)
-      // Guard with aliveThreadKeys.has(info.threadKey) so Relay GC of an unmounted thread never false-triggers unsend.
+      // Guard against: (1) Relay GC of unmounted threads, (2) optimistic send -> confirmed server ID swaps!
       if (aliveNow.size > 0) {
+        const nowMs = Date.now();
         for (const [mid, info] of igKnownMsgs) {
           if (!aliveNow.has(mid) && aliveThreadKeys.has(info.threadKey)) {
+            const supersededByOtid = Boolean(info.otid && aliveOtids.has(info.otid));
+            const supersededByOutgoingEcho = Boolean(
+              info.isOutgoing &&
+              info.text &&
+              aliveOutgoingSigs.some(
+                (s) =>
+                  s.threadKey === info.threadKey &&
+                  s.text === info.text &&
+                  Math.abs(s.tsMs - info.timestampMs) <= 120_000
+              )
+            );
+            const tooFreshOutgoing = Boolean(info.isOutgoing && nowMs - (info.firstSeenAt || 0) < 3500);
+            igKnownMsgs.delete(mid);
+            if (supersededByOtid || supersededByOutgoingEcho || tooFreshOutgoing) {
+              continue;
+            }
             pending.messages.set(mid, {
               messageId: mid,
               threadKey: info.threadKey,
@@ -1196,12 +1240,11 @@
               timestampMs: info.timestampMs,
               text: null,
               isUnsent: true,
-              unsentTimestampMs: Date.now(),
+              unsentTimestampMs: nowMs,
               transportKey: 'FBBroker',
               platform: 'instagram',
               isOutgoing: info.isOutgoing,
             });
-            igKnownMsgs.delete(mid);
           }
         }
       }
@@ -1392,27 +1435,77 @@
     } catch {}
   }
 
-  // Extract best progressive HD/SD MP4 URL from Facebook's CoreVideoPlayer.react implementations array
+  // Extract best progressive HD/SD MP4 URL from Facebook's CoreVideoPlayer.react implementations array or Reels video props
   function extractCoreVideoInfo(props) {
-    if (!props || !Array.isArray(props.implementations)) return null;
+    if (!props || typeof props !== 'object') return null;
     let hdSrc = '';
     let sdSrc = '';
     let fallbackSrc = '';
-    for (const impl of props.implementations) {
-      const d = impl?.data;
-      if (!d || typeof d !== 'object') continue;
-      if (!hdSrc && typeof d.hdSrc === 'string' && /^https?:\/\//i.test(d.hdSrc)) hdSrc = d.hdSrc;
-      if (!sdSrc && typeof d.sdSrc === 'string' && /^https?:\/\//i.test(d.sdSrc)) sdSrc = d.sdSrc;
-      if (!fallbackSrc && typeof d.src === 'string' && /^https?:\/\//i.test(d.src)) fallbackSrc = d.src;
+    if (Array.isArray(props.implementations)) {
+      for (const impl of props.implementations) {
+        const d = impl?.data;
+        if (!d || typeof d !== 'object') continue;
+        if (!hdSrc && typeof d.hdSrc === 'string' && /^https?:\/\//i.test(d.hdSrc)) hdSrc = d.hdSrc;
+        if (!sdSrc && typeof d.sdSrc === 'string' && /^https?:\/\//i.test(d.sdSrc)) sdSrc = d.sdSrc;
+        if (!fallbackSrc && typeof d.src === 'string' && /^https?:\/\//i.test(d.src)) fallbackSrc = d.src;
+      }
+    }
+    for (const k of ['browser_native_hd_url', 'playable_url_quality_hd', 'hdSrc']) {
+      if (!hdSrc && typeof props[k] === 'string' && /^https?:\/\//i.test(props[k])) hdSrc = props[k];
+    }
+    for (const k of ['browser_native_sd_url', 'playable_url', 'sdSrc']) {
+      if (!sdSrc && typeof props[k] === 'string' && /^https?:\/\//i.test(props[k])) sdSrc = props[k];
     }
     const url = hdSrc || sdSrc || fallbackSrc;
     if (!url) return null;
     const videoId = String(
       props.coreVideoPlayerMetaData?.videoFBID ||
       props.coreVideoPlayerMetaData?.videoId ||
+      props.videoId ||
+      props.videoFBID ||
       ''
     );
     return { url, videoId, isHd: Boolean(hdSrc) };
+  }
+
+  // O(videos * 60) upward fiber walk from live <video> DOM nodes -> ALWAYS tags SPA-navigated Reels/Watch videos
+  // even when Newsfeed has >100,000 background fibers that exceed MAX_VISITS!
+  function tagVideoElementFromFiber(videoEl) {
+    if (!videoEl || videoEl.tagName !== 'VIDEO') return null;
+    const keys = Object.getOwnPropertyNames(videoEl);
+    let fk = '';
+    for (const k of keys) {
+      if (k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')) {
+        fk = k;
+        break;
+      }
+    }
+    if (!fk) return null;
+    let f = videoEl[fk];
+    for (let hop = 0; hop < 60 && f; hop++, f = f.return) {
+      const p = f.memoizedProps;
+      if (!p || typeof p !== 'object') continue;
+      const vInfo = extractCoreVideoInfo(p) || (p.videoData ? extractCoreVideoInfo(p.videoData) : null);
+      if (vInfo) {
+        if (videoEl.getAttribute('data-fbus-vid-url') !== vInfo.url) {
+          videoEl.setAttribute('data-fbus-vid-url', vInfo.url);
+          if (vInfo.videoId) videoEl.setAttribute('data-fbus-vid-id', vInfo.videoId);
+        }
+        return vInfo;
+      }
+    }
+    return null;
+  }
+
+  function tagAllDomVideos() {
+    let tagged = 0;
+    try {
+      const vids = document.querySelectorAll('video');
+      for (const v of vids) {
+        if (tagVideoElementFromFiber(v)) tagged++;
+      }
+    } catch {}
+    return tagged;
   }
 
   // Find the exact inner rounded tombstone pill <div> inside an unsent MWMessageRow so we can edit it in-place!
@@ -1450,6 +1543,11 @@
   function runFiberScan({ manualFetch = false } = {}) {
     fiberScanTimer = null;
     if (!settings.enabled) return;
+
+    // Always tag live <video> elements via fast upward fiber walk FIRST (immune to Newsfeed MAX_VISITS truncation!)
+    if (CURRENT_PLATFORM === 'facebook') {
+      tagAllDomVideos();
+    }
 
     const rootFiber = getReactRootFiber();
     if (!rootFiber) return;
@@ -1756,7 +1854,13 @@
   window.addEventListener('message', (ev) => {
     if (ev.source !== window || !ev.data || ev.data.source !== MSG_SRC_ISO) return;
     if (ev.data.type === 'RESCAN_DOM') {
+      if (CURRENT_PLATFORM === 'facebook') tagAllDomVideos();
       scheduleFiberScan();
+    } else if (ev.data.type === 'TAG_VIDEOS_NOW') {
+      if (CURRENT_PLATFORM === 'facebook') tagAllDomVideos();
+      if (ev.data.reqId) {
+        window.postMessage({ source: MSG_SRC_MAIN, type: 'VIDEOS_TAGGED', reqId: ev.data.reqId }, '*');
+      }
     } else if (ev.data.type === 'SYNC_SETTINGS' && ev.data.settings) {
       Object.assign(settings, ev.data.settings);
       if (settings.autoFetchEnabled) scheduleFiberScan();
