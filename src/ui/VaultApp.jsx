@@ -1802,6 +1802,22 @@ export function VaultApp() {
 
               <div className="setting-group-label">Bộ nhớ &amp; Giới hạn</div>
               <div className="setting-row">
+                <div>
+                  <div>Chế độ tiết kiệm dung lượng</div>
+                  <div className="setting-sub">
+                    Tin thường chỉ lưu URL; tự tải file ngay khi bị thu hồi &amp; tự dọn media E2EE cũ hơn 24 giờ
+                  </div>
+                </div>
+                <label className="fb-switch">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(draftSettings.storageSaverMode)}
+                    onChange={(e) => setDraftSettings({ ...draftSettings, storageSaverMode: e.target.checked })}
+                  />
+                  <span className="fb-slider" />
+                </label>
+              </div>
+              <div className="setting-row">
                 <span>Giới hạn mỗi tệp (MB)</span>
                 <input
                   type="number"

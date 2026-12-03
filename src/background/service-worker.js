@@ -8,6 +8,7 @@ import {
   clearAllData,
   clearNonUnsentCache,
   deleteMessageRecord,
+  getAttachmentsForMessages,
   getMediaBlob,
   getMessagesBatch,
   getMessageWithAttachments,
@@ -15,6 +16,7 @@ import {
   getStats,
   hasMediaBlob,
   linkAttachmentBlob,
+  pruneOldNonUnsentBlobs,
   pruneStorageIfNeeded,
   queryMessages,
   saveMediaBlob,
@@ -28,6 +30,20 @@ import {
 } from './media-queue.js';
 
 const STREAM_CHUNK_SIZE = 1024 * 1024; // 1MB raw bytes (~1.33MB base64 per chunk)
+const STORAGE_SAVER_GC_INTERVAL_MS = 30 * 60 * 1000;
+const STORAGE_SAVER_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+let lastStorageSaverGcAt = 0;
+
+function maybeRunStorageSaverGc(force = false) {
+  const now = Date.now();
+  if (!force && now - lastStorageSaverGcAt < STORAGE_SAVER_GC_INTERVAL_MS) return;
+  lastStorageSaverGcAt = now;
+  pruneOldNonUnsentBlobs(STORAGE_SAVER_MAX_AGE_MS)
+    .then((r) => {
+      if (r?.prunedCount > 0) clearMemoryCaches();
+    })
+    .catch(() => {});
+}
 
 // Update extension toolbar badge with total unsent count
 async function refreshBadge() {
@@ -122,6 +138,9 @@ async function handleMessage(msg) {
 
     case 'SAVE_SETTINGS': {
       const next = await saveSettings(msg.settings || {});
+      if (next.storageSaverMode) {
+        maybeRunStorageSaverGc(true);
+      }
       await refreshBadge();
       await broadcastToMessengerTabs({ type: 'SETTINGS_UPDATED', settings: next });
       try {
@@ -162,7 +181,20 @@ async function handleMessage(msg) {
       }
 
       if (newlyUnsentIds.length) {
+        // In Storage Saver Mode, immediately force-download media of newly unsent messages before CDN URLs expire!
+        if (settings.storageSaverMode) {
+          getAttachmentsForMessages(newlyUnsentIds)
+            .then((atts) => {
+              const missing = atts.filter((a) => !a.blobKey);
+              if (missing.length) enqueueAttachments(missing, { force: true }).catch(() => {});
+            })
+            .catch(() => {});
+        }
         refreshBadge();
+      }
+
+      if (settings.storageSaverMode) {
+        maybeRunStorageSaverGc(false);
       }
 
       return { newlyUnsentIds };

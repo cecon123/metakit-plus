@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   ATTACHMENT_CATEGORY,
   ATTACHMENT_TYPE,
+  DEFAULT_SETTINGS,
   buildMessengerThreadUrl,
   deduplicateAttachments,
   extFromMime,
@@ -335,5 +336,11 @@ assert.equal(
 );
 assert.equal(getAttachmentFallbackUrl({ category: 'image', playableUrl: '/relative/path' }), '');
 assert.ok(injectSrc.includes('getBlobDataUrlByPlaintextHash'), 'Must auto-decrypt E2EE media in background');
+
+// 20. Storage Saver Mode default & service-worker force-fetch on unsend + 24h GC wiring
+assert.equal(DEFAULT_SETTINGS.storageSaverMode, false);
+const swSrc = fs.readFileSync(new URL('../src/background/service-worker.js', import.meta.url), 'utf8');
+assert.ok(swSrc.includes('pruneOldNonUnsentBlobs'), 'SW must prune old non-unsent blobs in storageSaverMode');
+assert.ok(swSrc.includes('force: true'), 'SW must force-fetch media of newly unsent messages in storageSaverMode');
 
 console.log('ALL SELF-CHECKS PASSED ✓');

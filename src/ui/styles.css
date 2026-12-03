@@ -1632,6 +1632,13 @@ body.fb-popup {
   letter-spacing: 0.04em;
   margin-top: 8px;
 }
+.setting-sub {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--fb-text-sec);
+  max-width: 310px;
+}
 .setting-row {
   display: flex;
   align-items: center;

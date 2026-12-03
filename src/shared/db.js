@@ -596,6 +596,112 @@ export async function pruneStorageIfNeeded(maxStorageMB = 500) {
   return { prunedCount: toDelete.length, freedBytes, totalBytes: totalBytes - freedBytes };
 }
 
+// Storage Saver Mode GC: delete non-unsent media_blobs older than maxAgeMs (default 24h)
+// while ALWAYS keeping every unsent message's media blobs untouched!
+export async function pruneOldNonUnsentBlobs(maxAgeMs = 24 * 60 * 60 * 1000) {
+  const db = await openDB();
+  const cutoff = Date.now() - Math.max(60_000, Number(maxAgeMs) || 86_400_000);
+
+  const unsentMessageIds = new Set();
+  const protectedBlobKeys = new Set();
+
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction('messages', 'readonly');
+    const req = tx.objectStore('messages').index('isUnsent').openCursor(IDBKeyRange.only(1));
+    req.onsuccess = () => {
+      const c = req.result;
+      if (c) {
+        unsentMessageIds.add(c.value.messageId);
+        c.continue();
+      }
+    };
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+
+  if (unsentMessageIds.size > 0) {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('attachments', 'readonly');
+      const req = tx.objectStore('attachments').openCursor();
+      req.onsuccess = () => {
+        const c = req.result;
+        if (c) {
+          const v = c.value;
+          if (unsentMessageIds.has(v.messageId)) {
+            if (v.blobKey) protectedBlobKeys.add(v.blobKey);
+            if (v.previewBlobKey) protectedBlobKeys.add(v.previewBlobKey);
+          }
+          c.continue();
+        }
+      };
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  const toDelete = [];
+  let freedBytes = 0;
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction('media_blobs', 'readonly');
+    const req = tx.objectStore('media_blobs').index('savedAt').openCursor();
+    req.onsuccess = () => {
+      const c = req.result;
+      if (c) {
+        const v = c.value;
+        if ((v.savedAt || 0) < cutoff && !protectedBlobKeys.has(v.blobKey)) {
+          toDelete.push(v.blobKey);
+          freedBytes += v.size || 0;
+        }
+        c.continue();
+      }
+    };
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+
+  if (toDelete.length) {
+    const deletedSet = new Set(toDelete);
+    const tx = db.transaction(['media_blobs', 'attachments'], 'readwrite');
+    const blobStore = tx.objectStore('media_blobs');
+    const attStore = tx.objectStore('attachments');
+    for (const k of toDelete) blobStore.delete(k);
+    const allAtts = await reqToPromise(attStore.getAll());
+    for (const a of allAtts) {
+      let changed = false;
+      if (a.blobKey && deletedSet.has(a.blobKey)) {
+        a.blobKey = '';
+        a.blobStatus = 'url_only';
+        changed = true;
+      }
+      if (a.previewBlobKey && deletedSet.has(a.previewBlobKey)) {
+        a.previewBlobKey = '';
+        changed = true;
+      }
+      if (changed) {
+        a.updatedAt = Date.now();
+        attStore.put(a);
+      }
+    }
+    await txDone(tx);
+  }
+
+  return { prunedCount: toDelete.length, freedBytes };
+}
+
+export async function getAttachmentsForMessages(messageIds = []) {
+  if (!Array.isArray(messageIds) || !messageIds.length) return [];
+  const db = await openDB();
+  const tx = db.transaction('attachments', 'readonly');
+  const idx = tx.objectStore('attachments').index('messageId');
+  const out = [];
+  for (const id of messageIds) {
+    const rows = await reqToPromise(idx.getAll(IDBKeyRange.only(id)));
+    for (const r of rows) out.push(r);
+  }
+  await txDone(tx);
+  return out;
+}
+
 // --- Queries for Inline UI, Popup & Vault ---
 
 export async function getMessageWithAttachments(messageId) {

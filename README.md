@@ -28,7 +28,7 @@
 | --- | --- |
 | **Khôi phục tin nhắn thu hồi** | Tự động lưu nền mọi cuộc trò chuyện (kể cả khi đang mở tab/chat khác) trên Messenger (Cloud & mã hóa đầu cuối E2EE) và Instagram Direct; hiển thị nội dung gốc ngay tại vị trí tin bị thu hồi — hỗ trợ văn bản, lịch sử chỉnh sửa, ảnh, video, GIF, nhãn dán, tin nhắn thoại, tệp đính kèm và dự phòng URL gốc. |
 | **Bộ Quyền riêng tư** | Bật/tắt nhanh ngay trên Popup (mặc định tắt): chặn trạng thái **Đã xem** (Cloud, E2EE & IG Direct), ẩn **Đang nhập...**, **xem Story ẩn danh** và **Làm mờ riêng tư** (`Alt + B`, di chuột để xem tạm). |
-| **Kho lưu trữ (Vault)** | Quản lý lịch sử tin nhắn, tin thu hồi, media và liên kết theo từng cuộc trò chuyện; hỗ trợ **Sao lưu & Khôi phục** (`.zip`/`.json`), **xuất hội thoại HTML** đọc offline (kèm ảnh/audio, Dark/Light, tìm kiếm) hoặc JSON. |
+| **Kho lưu trữ (Vault)** | Quản lý lịch sử tin nhắn, tin thu hồi, media và liên kết theo từng cuộc trò chuyện; có **Chế độ tiết kiệm dung lượng** (chỉ lưu URL cho tin thường, tự tải khi bị thu hồi & dọn media E2EE cũ hơn 24h), **Sao lưu & Khôi phục** (`.zip`/`.json`), **xuất hội thoại HTML** đọc offline hoặc JSON. |
 | **Tải Media & Album** | Tải ảnh gốc, video HD (Story, Reels, bài viết, bình luận), tin nhắn thoại Messenger, **tải trọn bộ Carousel/Album thành 1 file `.zip`** và **xem/tải Avatar & Ảnh bìa HD gốc** trên Facebook & Instagram. |
 
 ---

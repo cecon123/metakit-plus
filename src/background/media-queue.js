@@ -163,16 +163,19 @@ async function fetchBlobWithLimit(url, maxBytes) {
   }
 }
 
-export async function enqueueAttachments(attachments) {
+export async function enqueueAttachments(attachments, { force = false } = {}) {
   if (!attachments || !attachments.length) return;
   const settings = await getSettings();
   if (!settings.enabled) return;
+  // In Storage Saver Mode, skip pre-downloading binary blobs for normal Cloud/IG messages (URLs are already saved in DB).
+  // When a message is actually unsent, service-worker calls enqueueAttachments(atts, { force: true }) immediately!
+  if (settings.storageSaverMode && !force) return;
 
   const maxBytes = Math.max(1, Number(settings.maxFileSizeMB) || 50) * 1024 * 1024;
 
   for (const att of attachments) {
     if (!att || !att.id || !att.attachmentFbid) continue;
-    if (!categoryEnabled(att.category, settings)) continue;
+    if (!force && !categoryEnabled(att.category, settings)) continue;
 
     // Deduplicate stickers by sticker/fbid; other attachments by attachmentFbid
     const blobKey =
@@ -221,7 +224,7 @@ export async function enqueueAttachments(attachments) {
 export async function enqueueStickerById(messageId, stickerId, urls) {
   if (!messageId || !stickerId || !urls?.length) return;
   const settings = await getSettings();
-  if (!settings.enabled || !settings.saveStickers) return;
+  if (!settings.enabled || !settings.saveStickers || settings.storageSaverMode) return;
 
   const blobKey = `sticker:${stickerId}`;
   enqueueJob({

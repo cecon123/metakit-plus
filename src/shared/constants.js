@@ -90,6 +90,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   saveXmaThumbnails: true,
   maxFileSizeMB: 50,      // Skip auto-caching single files larger than 50MB
   maxStorageMB: 500,      // Auto-prune non-unsent media above 500MB
+  storageSaverMode: false, // Only keep URLs for normal Cloud/IG messages; auto-fetch on unsend & prune E2EE non-unsent >24h
   notifyBadge: true,
 });
 
