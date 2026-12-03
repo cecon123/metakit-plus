@@ -492,6 +492,16 @@ body.fb-popup {
   letter-spacing: -0.015em;
   line-height: 22px;
 }
+.popup-ver {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fb-text-muted);
+  background: var(--fb-input-bg);
+  padding: 1px 6px;
+  border-radius: 999px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
 .popup-live-dot {
   width: 7px;
   height: 7px;

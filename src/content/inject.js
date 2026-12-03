@@ -495,6 +495,24 @@
     const previewUrlFallback = typeof v.previewUrlFallback === 'string' ? v.previewUrlFallback : '';
     const imageUrl = typeof v.imageUrl === 'string' ? v.imageUrl : '';
 
+    const titleText = typeof v.titleText === 'string' ? unvaultText(v.titleText, isSecure) : '';
+    const subtitleText = typeof v.subtitleText === 'string' ? unvaultText(v.subtitleText, isSecure) : '';
+    const descriptionText = typeof v.descriptionText === 'string' ? unvaultText(v.descriptionText, isSecure) : '';
+    const actionUrl = typeof v.actionUrl === 'string' ? v.actionUrl : '';
+
+    // Skip Facebook's empty tombstone XMA placeholder (type 7, desc="Bạn đã xóa một tin nhắn", no url/title/media)
+    if (
+      attachmentType === 7 &&
+      !titleText &&
+      !subtitleText &&
+      !actionUrl &&
+      !playableUrl &&
+      !previewUrl &&
+      !imageUrl
+    ) {
+      return null;
+    }
+
     return {
       messageId: String(v.messageId),
       threadKey: i64ToString(v.threadKey),
@@ -513,10 +531,10 @@
       playableDurationMs: i64ToNumber(v.playableDurationMs),
       previewWidth: i64ToNumber(v.previewWidthLarge || v.previewWidth),
       previewHeight: i64ToNumber(v.previewHeightLarge || v.previewHeight),
-      titleText: typeof v.titleText === 'string' ? unvaultText(v.titleText, isSecure) : '',
-      subtitleText: typeof v.subtitleText === 'string' ? unvaultText(v.subtitleText, isSecure) : '',
-      descriptionText: typeof v.descriptionText === 'string' ? unvaultText(v.descriptionText, isSecure) : '',
-      actionUrl: typeof v.actionUrl === 'string' ? v.actionUrl : '',
+      titleText,
+      subtitleText,
+      descriptionText,
+      actionUrl,
       transportKey,
     };
   }
@@ -2494,11 +2512,14 @@
 
   function scoreFbImageUrlRes(u) {
     if (typeof u !== 'string' || !u) return 0;
-    // Parse ctp=s1525x1496 / p480x480 or stp=..._s1080x1080 / p960x960
+    // Parse explicit target size ctp=s1525x1496 / p480x480 or stp=..._s1080x1080 / p960x960
     const mCtp = /[?&]ctp=[sp](\d+)x(\d+)/i.exec(u);
     if (mCtp) return Number(mCtp[1]) * Number(mCtp[2]);
     const mStp = /[?&]stp=[^&]*?_[sp](\d+)x(\d+)/i.exec(u);
     if (mStp) return Number(mStp[1]) * Number(mStp[2]);
+    // Crop box without scale (e.g. stp=c717.401.555.556a_dst-jpg_tt6) -> score by crop dimensions
+    const mCrop = /[?&]stp=[^&]*?c\d+\.\d+\.(\d+)\.(\d+)a/i.exec(u);
+    if (mCrop) return Number(mCrop[1]) * Number(mCrop[2]);
     // Full original unscaled URL (no sWxH / pWxH downscale parameter)
     if (!/[?&](?:ctp|stp)=[^&]*[sp]\d+x\d+/i.test(u)) return 1e9;
     return 1;
@@ -2506,16 +2527,16 @@
 
   // Resolve TRUE full-resolution Facebook Profile Avatar / Cover (even on locked/guarded profiles!)
   // Live-verified: calling Facebook's own ProfileCometHeaderQuery at scale=12 via CometRelayEnvironment
-  // upgrades 200x196 avatar -> 1525x1496 original, and cover -> 3366x1246 ultra-HD!
+  // upgrades 200x196 avatar -> 1525x1496..2016x2016 original, and cover -> 3366x1246 ultra-HD!
   async function resolveFacebookProfileMediaHd({ fallbackUrl = '', isCover = false } = {}) {
     const token = extractFilenameToken(fallbackUrl);
     let bestUrl = '';
     let bestScore = scoreFbImageUrlRes(fallbackUrl);
     let authorName = '';
 
-    const consider = (u) => {
+    const consider = (u, allowDifferentToken = false) => {
       if (typeof u !== 'string' || !/^https?:\/\/.*(scontent|fbcdn\.net)/i.test(u)) return;
-      if (token && extractFilenameToken(u) !== token) return;
+      if (!allowDifferentToken && token && extractFilenameToken(u) !== token) return;
       const sc = scoreFbImageUrlRes(u);
       if (sc > bestScore) {
         bestScore = sc;
@@ -2523,16 +2544,22 @@
       }
     };
 
-    // Tier 1: Relay Store -> locate target profile userID -> execute ProfileCometHeaderQuery at scale=12
+    // Tier 1: Relay Store -> locate exact current profile userID -> execute ProfileCometHeaderQuery at scale=12
     try {
       const env = findRelayEnvironment();
       const src = env?.getStore?.()?.getSource?.();
       const ids = src?.getRecordIDs?.() || [];
       let profileUid = '';
 
+      // 1a. Direct numeric UID from URL (/profile.php?id=1023524214)
+      const urlUid = new URLSearchParams(location.search).get('id') || '';
+      if (/^\d{4,}$/.test(urlUid) && src?.get(urlUid)) {
+        profileUid = urlUid;
+      }
+
       if (src && ids.length) {
-        // 1a. Exact match via client:<uid>:profile_picture(...) matching hovered avatar token
-        if (!isCover && token) {
+        // 1b. Exact match via client:<uid>:profile_picture(...) matching hovered avatar token
+        if (!profileUid && !isCover && token) {
           for (const id of ids) {
             const m = /^client:(\d+):profile_picture/.exec(id);
             if (!m) continue;
@@ -2544,9 +2571,25 @@
             }
           }
         }
-        // 1b. Match active profile User/Page record (has profile_header_renderer or cover_photo)
-        if (!profileUid) {
+        // 1c. Match current vanity slug (/tunlmaoichdi) against User/Page record in Relay Store
+        const slug = location.pathname.replace(/^\/|\/.*$/g, '').toLowerCase();
+        if (!profileUid && slug && slug !== 'profile.php') {
           for (const id of ids) {
+            if (!/^\d{4,}$/.test(id)) continue;
+            const rec = src.get(id);
+            if (!rec || (rec.__typename !== 'User' && rec.__typename !== 'Page')) continue;
+            const uSlug = String(rec.username_for_profile || '').toLowerCase();
+            const uUrl = String(rec.url || '').toLowerCase();
+            if (uSlug === slug || uUrl.endsWith('/' + slug)) {
+              profileUid = id;
+              break;
+            }
+          }
+        }
+        // 1d. Fallback: most recent User/Page record with profile_header_renderer(...)
+        if (!profileUid) {
+          for (let i = ids.length - 1; i >= 0; i--) {
+            const id = ids[i];
             if (!/^\d{4,}$/.test(id)) continue;
             const rec = src.get(id);
             if (!rec || (rec.__typename !== 'User' && rec.__typename !== 'Page')) continue;
@@ -2559,6 +2602,24 @@
         if (profileUid) {
           const uRec = src.get(profileUid);
           if (uRec?.name) authorName = String(uRec.name);
+          // Also check already-cached full-res comet_media_viewer image on profile_photo (uncropped original!)
+          if (!isCover && uRec?.profile_photo?.__ref) {
+            const pRec = src.get(uRec.profile_photo.__ref);
+            if (pRec) {
+              for (const k of Object.keys(pRec)) {
+                if (k.startsWith('image(') && pRec[k]?.__ref) {
+                  const im = src.get(pRec[k].__ref);
+                  if (im?.uri && Number(im.width) >= 480) {
+                    const area = (Number(im.width) || 0) * (Number(im.height) || 0);
+                    if (area > bestScore) {
+                      bestScore = area;
+                      bestUrl = im.uri;
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       }
 

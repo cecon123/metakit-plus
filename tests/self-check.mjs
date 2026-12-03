@@ -16,6 +16,8 @@ import {
   formatMessengerPath,
   formatRelativeTime,
   getAttachmentCategory,
+  getMeaningfulEditHistory,
+  isRenderableAttachment,
   isSystemNoticeText,
   isValidHttpUrl,
   isVaultedText,
@@ -24,6 +26,7 @@ import {
 } from '../src/shared/constants.js';
 import {
   deduplicateMessages,
+  hasRecoveredContent,
   mergeAttachmentRecord,
   mergeMessageRecord,
 } from '../src/shared/db.js';
@@ -299,5 +302,16 @@ assert.ok(injectSrc.includes('sendChatStateFromComposer'), 'Must block Messenger
 assert.ok(injectSrc.includes('wmiMessengerMarkThreadRead'), 'Must block Messenger E2EE read receipt RPC');
 assert.ok(injectSrc.includes('MessagePort.prototype.postMessage'), 'Must intercept E2EE Worker MessagePort bridge');
 assert.ok(injectSrc.includes('tryHookMawBridge'), 'Must hook MAWBridge.getBridge() cleanly');
+
+// 17. Whitespace-only server trim must NOT create false editHistory, & tombstone XMA must NOT count as recovered content
+const { merged: mTrim1 } = mergeMessageRecord(null, { messageId: 'trim_1', threadKey: 't1', text: 'alo ae ' });
+const { merged: mTrim2 } = mergeMessageRecord(mTrim1, { messageId: 'trim_1', threadKey: 't1', text: 'alo ae' });
+assert.equal(mTrim2.editHistory.length, 0, 'Trailing-space trim must not create fake editHistory');
+assert.equal(getMeaningfulEditHistory({ text: 'alo ae', editHistory: [{ text: 'alo ae ' }] }).length, 0);
+assert.equal(getMeaningfulEditHistory({ text: 'alo anh em', editHistory: [{ text: 'alo ae' }] }).length, 1);
+const tombstoneAtt = { category: 'xma', attachmentType: 7, titleText: '', subtitleText: '', actionUrl: '', descriptionText: 'Bạn đã xóa một tin nhắn' };
+assert.equal(isRenderableAttachment(tombstoneAtt), false, 'Tombstone XMA must not be renderable');
+assert.equal(hasRecoveredContent({ isUnsent: 1, text: null, hasAttachments: true }, [tombstoneAtt]), false, 'Pre-install tombstone XMA must not count as recovered');
+assert.equal(hasRecoveredContent({ isUnsent: 1, text: null, hasAttachments: true }, [{ category: 'xma', attachmentType: 7, titleText: 'Reel hay', actionUrl: 'https://instagram.com/reel/1' }]), true);
 
 console.log('ALL SELF-CHECKS PASSED ✓');

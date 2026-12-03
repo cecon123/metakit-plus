@@ -168,6 +168,30 @@ export function isSystemNoticeText(text) {
   return /^(Tin nhắn và cuộc gọi được bảo mật|Messages and calls are secured with end-to-end encryption|Đoạn chat này được mã hóa đầu cuối)/i.test(t);
 }
 
+// Reject Facebook's empty tombstone XMA attachments (e.g. type=7, descriptionText="Bạn đã xóa một tin nhắn", no url/media)
+export function isRenderableAttachment(att) {
+  if (!att) return false;
+  if (att.category === 'xma' || Number(att.attachmentType) === 7) {
+    return Boolean(att.blobKey || att.previewBlobKey || att.titleText || att.subtitleText || att.actionUrl);
+  }
+  return true;
+}
+
+// Ignore false-positive edits caused purely by trailing/leading whitespace trimming (e.g. "alo ae " -> "alo ae")
+export function getMeaningfulEditHistory(msg) {
+  const raw = Array.isArray(msg?.editHistory) ? msg.editHistory : [];
+  if (!raw.length) return [];
+  const curTrim = String(msg?.text || '').trim();
+  const out = [];
+  for (const item of raw) {
+    const t = String(item?.text || '').trim();
+    if (!t || t === curTrim) continue;
+    if (out.length && out[out.length - 1].text.trim() === t) continue;
+    out.push(item);
+  }
+  return out;
+}
+
 export function avatarColorForKey(key) {
   const str = String(key || '0');
   let h = 2166136261;

@@ -5,6 +5,8 @@ import {
   formatBytes,
   formatDuration,
   formatTimestamp,
+  getMeaningfulEditHistory,
+  isRenderableAttachment,
 } from './constants.js';
 import { getMediaBlob } from './db.js';
 
@@ -74,13 +76,15 @@ export async function buildConversationHtml({ thread, items }) {
       parts.push(`<div class="unsent-tag">↺ Đã thu hồi${escHtml(uTime)}</div>`);
     }
 
+    const visibleAtts = attachments.filter(isRenderableAttachment);
+
     if (message.text) {
       parts.push(`<div class="bubble">${escHtml(message.text)}</div>`);
-    } else if (!attachments.length && message.isUnsent) {
+    } else if (!visibleAtts.length && message.isUnsent) {
       parts.push(`<div class="bubble muted">Tin nhắn đã thu hồi trước khi cài Metakit+</div>`);
     }
 
-    for (const att of attachments) {
+    for (const att of visibleAtts) {
       const cat = att.category || 'file';
       if (cat === 'image' || cat === 'gif' || cat === 'sticker') {
         const media = await resolveDataUri(att.blobKey);
@@ -118,8 +122,9 @@ export async function buildConversationHtml({ thread, items }) {
       }
     }
 
-    if (message.editHistory?.length) {
-      const hist = message.editHistory.map((e) => `"${e.text}"`).join(' → ');
+    const meaningfulEdits = getMeaningfulEditHistory(message);
+    if (meaningfulEdits.length) {
+      const hist = meaningfulEdits.map((e) => `"${e.text}"`).join(' → ');
       parts.push(`<div class="edit-note">Trước khi sửa: ${escHtml(hist)}</div>`);
     }
 

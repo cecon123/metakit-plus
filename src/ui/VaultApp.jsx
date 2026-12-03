@@ -43,6 +43,8 @@ import {
   formatMessengerPath,
   formatRelativeTime,
   formatTimestamp,
+  getMeaningfulEditHistory,
+  isRenderableAttachment,
   isSystemNoticeText,
 } from '../shared/constants.js';
 import {
@@ -107,14 +109,6 @@ function formatMonthHeading(ms) {
   const nowYear = new Date().getFullYear();
   const month = d.getMonth() + 1;
   return d.getFullYear() === nowYear ? `Tháng ${month}` : `Tháng ${month}, ${d.getFullYear()}`;
-}
-
-function hasRenderableAttachment(att) {
-  if (!att) return false;
-  if (att.category === 'xma') {
-    return Boolean(att.blobKey || att.previewBlobKey || att.titleText || att.subtitleText || att.actionUrl);
-  }
-  return true;
 }
 
 function useBlobUrl(blobKey) {
@@ -1113,7 +1107,8 @@ export function VaultApp() {
                 sameAsPrev && sameAsNext ? 'pos-mid' :
                 sameAsPrev && !sameAsNext ? 'pos-last' : 'pos-single';
 
-              const visibleAtts = attachments.filter(hasRenderableAttachment);
+              const visibleAtts = attachments.filter(isRenderableAttachment);
+              const meaningfulEdits = getMeaningfulEditHistory(message);
 
               return (
                 <React.Fragment key={message.messageId}>
@@ -1179,9 +1174,9 @@ export function VaultApp() {
                             </div>
                           )}
 
-                          {message.editHistory?.length > 0 && (
+                          {meaningfulEdits.length > 0 && (
                             <div className="msg-edit-note">
-                              Trước khi sửa: {message.editHistory.map((e) => `"${e.text}"`).join(' → ')}
+                              Trước khi sửa: {meaningfulEdits.map((e) => `"${e.text}"`).join(' → ')}
                             </div>
                           )}
                         </div>

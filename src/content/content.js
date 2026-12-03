@@ -1843,13 +1843,15 @@
 
     const img = document.createElement('img');
     img.className = 'photo';
-    img.src = url;
     img.alt = baseName || 'Avatar HD';
-    img.addEventListener('load', () => {
+    const updateDims = () => {
       if (img.naturalWidth && img.naturalHeight && dlTxt.textContent === 'Tải ảnh HD') {
         dlTxt.textContent = `Tải ảnh HD · ${img.naturalWidth}×${img.naturalHeight}`;
       }
-    });
+    };
+    img.addEventListener('load', updateDims);
+    img.src = url;
+    if (img.complete && img.naturalWidth) updateDims();
     bg.appendChild(img);
 
     shadow.appendChild(bg);

@@ -24,6 +24,7 @@ import {
   formatDuration,
   formatMessengerPath,
   formatRelativeTime,
+  isRenderableAttachment,
 } from '../shared/constants.js';
 import { getMediaBlob, getSettings, getStats, queryMessages } from '../shared/db.js';
 import { Avatar } from './components/Avatar.jsx';
@@ -163,6 +164,9 @@ export function PopupApp() {
   const brandIconUrl = typeof chrome !== 'undefined' && chrome.runtime?.getURL
     ? chrome.runtime.getURL('src/icons/icon48.png')
     : '../icons/icon48.png';
+  const appVersion = typeof chrome !== 'undefined' && chrome.runtime?.getManifest
+    ? chrome.runtime.getManifest()?.version || ''
+    : '';
 
   return (
     <div className="popup-shell">
@@ -172,6 +176,7 @@ export function PopupApp() {
           <img className="popup-logo" src={brandIconUrl} alt="Metakit+" width={24} height={24} />
           <div className="popup-brand-text">
             <h1 className="popup-title">Metakit+</h1>
+            {appVersion && <span className="popup-ver">v{appVersion}</span>}
             <span className={`popup-live-dot ${settings.enabled ? 'on' : 'off'}`} />
           </div>
         </div>
@@ -297,6 +302,7 @@ export function PopupApp() {
             const avatarUrl = thread?.avatarUrl || tMeta?.avatarUrl || sender?.avatarUrl || '';
             const threadUrl = buildMessengerThreadUrl(message.threadKey, transport, platform);
             const pathLabel = formatMessengerPath(message.threadKey, transport, platform);
+            const visibleAtts = (attachments || []).filter(isRenderableAttachment);
 
             return (
               <div
@@ -330,13 +336,13 @@ export function PopupApp() {
                       )}
                       {message.text ? (
                         <span className="ellipsis">{message.text}</span>
-                      ) : attachments?.length ? (
-                        <AttachmentSnippet atts={attachments} />
+                      ) : visibleAtts.length ? (
+                        <AttachmentSnippet atts={visibleAtts} />
                       ) : (
                         <span className="ellipsis">Thu hồi trước khi cài extension</span>
                       )}
                     </div>
-                    <MediaThumb attachments={attachments} />
+                    <MediaThumb attachments={visibleAtts} />
                   </div>
 
                   <div className="popup-path-bar">

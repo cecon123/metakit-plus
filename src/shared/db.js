@@ -3,6 +3,8 @@ import {
   DB_VERSION,
   DEFAULT_SETTINGS,
   extFromMime,
+  getMeaningfulEditHistory,
+  isRenderableAttachment,
   isSystemNoticeText,
   isValidHttpUrl,
   isVaultedText,
@@ -125,10 +127,10 @@ export function mergeMessageRecord(existing, incoming) {
     } else if (incomingVaulted && existing?.text && !existingVaulted) {
       // Never overwrite clean plaintext with vaulted text
       text = existing.text;
-    } else if (existing?.text && existing.text !== incoming.text && !incIsUnsent && !existingVaulted && !incomingVaulted) {
-      // Track real message edit history before updating text
+    } else if (existing?.text && existing.text.trim() !== incoming.text.trim() && !incIsUnsent && !existingVaulted && !incomingVaulted) {
+      // Track real message edit history before updating text (ignore trailing-whitespace server trim!)
       const lastRecorded = editHistory[editHistory.length - 1]?.text;
-      if (lastRecorded !== existing.text) {
+      if ((lastRecorded || '').trim() !== existing.text.trim()) {
         editHistory.push({ text: existing.text, editedAt: now });
       }
       text = incoming.text;
@@ -640,11 +642,14 @@ export async function getMessagesBatch(messageIds) {
   return results;
 }
 
-export function hasRecoveredContent(msg, atts = []) {
+export function hasRecoveredContent(msg, atts = null) {
   if (!msg) return false;
   if (typeof msg.text === 'string' && msg.text.trim().length > 0) return true;
-  if (msg.hasAttachments) return true;
-  return Array.isArray(atts) && atts.length > 0;
+  if (msg.stickerId) return true;
+  if (Array.isArray(atts)) {
+    return atts.some(isRenderableAttachment);
+  }
+  return Boolean(msg.hasAttachments);
 }
 
 // Collapse stale optimistic duplicates (same offlineThreadingId, or legacy IG optimistic send-echoes)
@@ -704,9 +709,21 @@ export async function getStats() {
   const db = await openDB();
   const tx = db.transaction(['messages', 'attachments', 'media_blobs', 'threads'], 'readonly');
   const allMsgs = deduplicateMessages(await reqToPromise(tx.objectStore('messages').getAll()));
+  const allAtts = await reqToPromise(tx.objectStore('attachments').getAll());
+  const attsByMsg = new Map();
+  for (const a of allAtts) {
+    let list = attsByMsg.get(a.messageId);
+    if (!list) {
+      list = [];
+      attsByMsg.set(a.messageId, list);
+    }
+    list.push(a);
+  }
   const totalMessages = allMsgs.length;
-  const unsentCount = allMsgs.filter((m) => m.isUnsent && hasRecoveredContent(m)).length;
-  const totalAttachments = await reqToPromise(tx.objectStore('attachments').count());
+  const unsentCount = allMsgs.filter(
+    (m) => m.isUnsent && hasRecoveredContent(m, attsByMsg.get(m.messageId) || [])
+  ).length;
+  const totalAttachments = allAtts.length;
   const totalThreads = await reqToPromise(tx.objectStore('threads').count());
 
   let blobCount = 0;
@@ -779,10 +796,10 @@ export async function queryMessages({
 
   for (const m of rows) {
     if (threadKey && m.threadKey !== threadKey) continue;
-    if (onlyEdited && !(m.editHistory && m.editHistory.length > 0)) continue;
+    if (onlyEdited && getMeaningfulEditHistory(m).length === 0) continue;
 
-    const atts = attsByMsg.get(m.messageId) || [];
-    // Never surface pre-install empty unsent tombstones (no text & no attachments) in Popup/query lists
+    const atts = (attsByMsg.get(m.messageId) || []).filter(isRenderableAttachment);
+    // Never surface pre-install empty unsent tombstones (no text & no renderable attachments) in Popup/query lists
     if (m.isUnsent && !hasRecoveredContent(m, atts)) continue;
     if (category) {
       const hasCat = atts.some((a) => a.category === category);
@@ -846,10 +863,10 @@ export async function queryMessages({
       };
       threadCounts.set(m.threadKey, cur);
     }
-    const mAttsForCount = attsByMsg.get(m.messageId) || [];
+    const mAttsForCount = (attsByMsg.get(m.messageId) || []).filter(isRenderableAttachment);
     cur.count++;
     if (m.isUnsent && hasRecoveredContent(m, mAttsForCount)) cur.unsent++;
-    if (m.editHistory?.length) cur.edited++;
+    if (getMeaningfulEditHistory(m).length > 0) cur.edited++;
     if (m.transportKey && !cur.transportKey) cur.transportKey = m.transportKey;
     if (m.platform && cur.platform === 'facebook' && m.platform !== 'facebook') cur.platform = m.platform;
     if (!m.isOutgoing && m.senderId && m.senderId !== '0' && !isSystemNoticeText(m.text)) {
@@ -864,7 +881,7 @@ export async function queryMessages({
       cur.lastMessageUnsent = Boolean(m.isUnsent);
       cur.lastMessageOutgoing = Boolean(m.isOutgoing);
       cur.lastSenderId = m.senderId || '';
-      const mAtts = attsByMsg.get(m.messageId) || [];
+      const mAtts = (attsByMsg.get(m.messageId) || []).filter(isRenderableAttachment);
       if (m.text) {
         cur.lastMessagePreview = m.text;
       } else if (mAtts.length) {
