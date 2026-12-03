@@ -28,6 +28,7 @@ import {
   mergeMessageRecord,
 } from '../src/shared/db.js';
 import { buildCandidateUrls } from '../src/background/media-queue.js';
+import { buildZipBytes, parseZipEntries } from '../src/shared/zip.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -272,5 +273,21 @@ const deduped = deduplicateMessages([
 assert.equal(deduped.length, 2, 'Must collapse IG optimistic duplicates while keeping confirmed + real unsent');
 assert.ok(deduped.some((m) => m.messageId === 'srv_9' && !m.isUnsent));
 assert.ok(deduped.some((m) => m.messageId === 'srv_real_unsent' && m.isUnsent === 1));
+
+// 15. Pure-JS ZIP writer + reader round-trip (UTF-8 filenames + binary payloads)
+const sampleText = new TextEncoder().encode('{"app":"Metakit+","msg":"Xin chào Việt Nam"}');
+const sampleBin = new Uint8Array([0, 1, 2, 255, 128, 64, 42, 99]);
+const zipBytes = buildZipBytes([
+  { name: 'vault.json', data: sampleText },
+  { name: 'blobs/ảnh_01.bin', data: sampleBin },
+]);
+assert.equal(zipBytes[0], 0x50);
+assert.equal(zipBytes[1], 0x4b);
+const parsedZip = await parseZipEntries(zipBytes);
+assert.equal(parsedZip.length, 2);
+assert.equal(parsedZip[0].name, 'vault.json');
+assert.equal(new TextDecoder().decode(parsedZip[0].data), '{"app":"Metakit+","msg":"Xin chào Việt Nam"}');
+assert.equal(parsedZip[1].name, 'blobs/ảnh_01.bin');
+assert.deepEqual(Array.from(parsedZip[1].data), Array.from(sampleBin));
 
 console.log('ALL SELF-CHECKS PASSED ✓');

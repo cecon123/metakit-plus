@@ -27,10 +27,9 @@
 | Hạng mục | Chi tiết |
 | --- | --- |
 | **Khôi phục tin nhắn thu hồi** | Hiển thị nội dung gốc ngay tại vị trí tin nhắn bị thu hồi trên Messenger (kể cả đoạn chat mã hóa đầu cuối) và Instagram Direct — hỗ trợ văn bản, lịch sử chỉnh sửa, ảnh, video, GIF, nhãn dán, tin nhắn thoại và tệp đính kèm. |
-| **Kho lưu trữ (Vault)** | Quản lý toàn bộ lịch sử tin nhắn, tin đã thu hồi, ảnh/video, tệp và liên kết trong giao diện riêng theo từng cuộc trò chuyện; hỗ trợ tìm kiếm nhanh, xem ảnh toàn màn hình và xuất JSON. |
-| **Tải Story & Reels** | Tải ảnh gốc và video HD có tiếng trực tiếp trên Story và Reels của Facebook & Instagram. |
-| **Tải tin nhắn thoại** | Thêm tùy chọn tải âm thanh chuẩn định dạng gốc (`.m4a`, `.ogg`, `.mp3`) trực tiếp trong menu tin nhắn thoại Messenger. |
-| **Tải ảnh & video bài viết** | Nút tải gọn nhẹ ở góc khung media trên bảng tin, bình luận và trình xem ảnh; tự động đặt tên tệp rõ ràng theo người đăng và thời gian. |
+| **Bộ Quyền riêng tư** | Bật/tắt 1 chạm ngay trên Popup: chặn trạng thái **Đã xem**, ẩn **Đang nhập...**, **xem Story ẩn danh** và chế độ **Làm mờ riêng tư** (`Alt + B`, di chuột để xem tạm). |
+| **Kho lưu trữ (Vault)** | Quản lý toàn bộ lịch sử tin nhắn, tin thu hồi, media và liên kết theo từng cuộc trò chuyện; hỗ trợ **Sao lưu & Khôi phục** (`.zip`/`.json`), **xuất chat dạng HTML** đọc offline hoặc JSON. |
+| **Tải Media & Album** | Tải ảnh gốc, video HD (Story, Reels, bài viết, bình luận), tin nhắn thoại Messenger, **tải trọn bộ Carousel/Album thành 1 file `.zip`** và **xem/tải Avatar HD** trên Facebook & Instagram. |
 
 ---
 

@@ -75,6 +75,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   theme: 'system',        // 'system' | 'dark' | 'light'
   showInlineRecovered: true,
   showMediaDownloadButtons: true, // Download buttons for Voice, Stories, Posts & Comments
+  blockSeen: false,       // Privacy: block read receipts on Messenger & Instagram Direct
+  blockTyping: false,     // Privacy: hide typing indicators on Messenger & Instagram Direct
+  anonymousStory: false,  // Privacy: prevent marking FB & IG Stories as seen
+  privacyBlur: false,     // Privacy: blur chat list & messages (toggle via Alt+B)
   autoFetchEnabled: true,
   autoFetchPages: 3,      // Auto-fetch 3 older pages per open conversation without moving scroll
   saveImages: true,

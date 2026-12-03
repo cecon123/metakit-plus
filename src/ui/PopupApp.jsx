@@ -12,6 +12,10 @@ import {
   Smile,
   HardDrive,
   Search,
+  EyeOff,
+  MessageSquareOff,
+  CircleDashed,
+  Shield,
 } from 'lucide-react';
 import {
   buildMessengerThreadUrl,
@@ -128,6 +132,12 @@ export function PopupApp() {
     await sendBg({ type: 'SAVE_SETTINGS', settings: { enabled } });
   };
 
+  const togglePrivacyFlag = async (key) => {
+    const next = !settings[key];
+    setSettings((prev) => ({ ...prev, [key]: next }));
+    await sendBg({ type: 'SAVE_SETTINGS', settings: { [key]: next } });
+  };
+
   const handleSync = async () => {
     if (syncing) return;
     setSyncing(true);
@@ -192,6 +202,32 @@ export function PopupApp() {
           </label>
         </div>
       </header>
+
+      {/* Compact 1-row Privacy Quick Toggles */}
+      <div className="popup-privacy-strip">
+        {[
+          { key: 'blockSeen', label: 'Seen', tip: 'Chặn Đã xem (Messenger & IG)', Icon: EyeOff },
+          { key: 'blockTyping', label: 'Typing', tip: 'Ẩn trạng thái Đang nhập...', Icon: MessageSquareOff },
+          { key: 'anonymousStory', label: 'Story', tip: 'Xem Story ẩn danh', Icon: CircleDashed },
+          { key: 'privacyBlur', label: 'Blur', tip: 'Làm mờ riêng tư (Alt+B)', Icon: Shield },
+        ].map(({ key, label, tip, Icon }) => {
+          const active = Boolean(settings[key]);
+          return (
+            <button
+              key={key}
+              type="button"
+              className={`privacy-pill ${active ? 'active' : ''}`}
+              onClick={() => togglePrivacyFlag(key)}
+              data-tip={tip}
+              data-tip-pos="bottom"
+              aria-pressed={active}
+            >
+              <Icon size={13} strokeWidth={2.1} />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </div>
 
       {/* Clean Search + Segmented Tabs */}
       <div className="popup-toolbar">

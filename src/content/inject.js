@@ -8,11 +8,157 @@
   const MSG_SRC_ISO = '__FB_UNSENT_SAVER_ISO__';
   const CURRENT_PLATFORM = location.hostname.includes('instagram.com') ? 'instagram' : 'facebook';
 
-  // Live settings synced from content.js
+  // Live settings synced from content.js (privacy flags mirrored in localStorage for 0ms document_start blocking)
+  const PRIVACY_CACHE_KEY = '__metakit_privacy_flags__';
   const settings = {
     enabled: true,
     autoFetchEnabled: true,
     autoFetchPages: 3,
+    blockSeen: false,
+    blockTyping: false,
+    anonymousStory: false,
+  };
+  try {
+    const cachedPriv = JSON.parse(localStorage.getItem(PRIVACY_CACHE_KEY) || 'null');
+    if (cachedPriv && typeof cachedPriv === 'object') {
+      settings.blockSeen = Boolean(cachedPriv.blockSeen);
+      settings.blockTyping = Boolean(cachedPriv.blockTyping);
+      settings.anonymousStory = Boolean(cachedPriv.anonymousStory);
+    }
+  } catch {}
+
+  function persistPrivacyMirror() {
+    try {
+      localStorage.setItem(
+        PRIVACY_CACHE_KEY,
+        JSON.stringify({
+          blockSeen: Boolean(settings.blockSeen),
+          blockTyping: Boolean(settings.blockTyping),
+          anonymousStory: Boolean(settings.anonymousStory),
+        })
+      );
+    } catch {}
+  }
+
+  // --- 0. Privacy Network Interceptors (Block Seen / Block Typing / Anonymous Story) ---
+  // Runs at document_start with ZERO extra permissions; passes through 100% untouched when all 3 flags are false.
+  const SEEN_HTTP_RE = /change_read_status|mark_thread_as_read|MercuryMarkRead|LSSetThreadRead|PolarisDirectMarkAsSeen|DirectMarkAsSeen|direct_v2\/threads\/[^/]+\/items\/[^/]+\/seen|MarkThreadRead|MarkReadMutation|mark_as_seen/i;
+  const TYPING_HTTP_RE = /\/ajax\/messaging\/typ\.php|send_typing|DirectTypingIndicator|LSIndicateActivity|TypingIndicatorMutation|indicate_activity/i;
+  const STORY_SEEN_HTTP_RE = /storiesUpdateSeenState|StoriesUpdateSeenState|PolarisStoriesV3SeenMutation|StoriesV3Seen|stories\/reel\/seen|story_seen|view_seen_at|useStoriesUpdateSeenStateMutation/i;
+
+  function shouldBlockHttpRequest(urlStr, bodyStr) {
+    if (!settings.blockSeen && !settings.blockTyping && !settings.anonymousStory) return false;
+    const hay = `${urlStr || ''}\n${bodyStr || ''}`;
+    if (settings.blockSeen && SEEN_HTTP_RE.test(hay)) return true;
+    if (settings.blockTyping && TYPING_HTTP_RE.test(hay)) return true;
+    if (settings.anonymousStory && STORY_SEEN_HTTP_RE.test(hay)) return true;
+    return false;
+  }
+
+  function bodyToCheckString(body) {
+    if (!body) return '';
+    if (typeof body === 'string') return body.slice(0, 4000);
+    if (body instanceof URLSearchParams) return body.toString().slice(0, 4000);
+    if (typeof FormData !== 'undefined' && body instanceof FormData) {
+      const parts = [];
+      try {
+        for (const [k, v] of body.entries()) {
+          if (typeof v === 'string') parts.push(`${k}=${v.slice(0, 500)}`);
+          if (parts.length >= 20) break;
+        }
+      } catch {}
+      return parts.join('&');
+    }
+    return '';
+  }
+
+  // Hook window.fetch
+  const origFetch = window.fetch;
+  if (typeof origFetch === 'function') {
+    window.fetch = function (input, init) {
+      try {
+        if (settings.blockSeen || settings.blockTyping || settings.anonymousStory) {
+          const url = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : '');
+          const bodyStr = bodyToCheckString(init?.body);
+          if (shouldBlockHttpRequest(url, bodyStr)) {
+            return Promise.resolve(
+              new Response(JSON.stringify({ data: {}, status: 'ok' }), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+              })
+            );
+          }
+        }
+      } catch {}
+      return origFetch.apply(this, arguments);
+    };
+  }
+
+  // Hook XMLHttpRequest
+  const origXhrOpen = XMLHttpRequest.prototype.open;
+  const origXhrSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open = function (method, url) {
+    this.__mkUrl = typeof url === 'string' ? url : String(url || '');
+    return origXhrOpen.apply(this, arguments);
+  };
+  XMLHttpRequest.prototype.send = function (body) {
+    try {
+      if ((settings.blockSeen || settings.blockTyping || settings.anonymousStory) && shouldBlockHttpRequest(this.__mkUrl || '', bodyToCheckString(body))) {
+        Object.defineProperty(this, 'readyState', { value: 4, configurable: true });
+        Object.defineProperty(this, 'status', { value: 200, configurable: true });
+        Object.defineProperty(this, 'responseText', { value: '{"data":{},"status":"ok"}', configurable: true });
+        Object.defineProperty(this, 'response', { value: '{"data":{},"status":"ok"}', configurable: true });
+        setTimeout(() => {
+          try { this.onreadystatechange?.(); } catch {}
+          try { this.onload?.(); } catch {}
+        }, 0);
+        return;
+      }
+    } catch {}
+    return origXhrSend.apply(this, arguments);
+  };
+
+  // Hook navigator.sendBeacon
+  if (navigator && typeof navigator.sendBeacon === 'function') {
+    const origBeacon = navigator.sendBeacon.bind(navigator);
+    navigator.sendBeacon = function (url, data) {
+      try {
+        if ((settings.blockSeen || settings.blockTyping || settings.anonymousStory) && shouldBlockHttpRequest(String(url || ''), bodyToCheckString(data))) {
+          return true;
+        }
+      } catch {}
+      return origBeacon(url, data);
+    };
+  }
+
+  // Hook WebSocket.prototype.send for Messenger & IG MQTT read-receipt / typing frames
+  const wsDecoder = new TextDecoder('utf-8', { fatal: false });
+  const origWsSend = WebSocket.prototype.send;
+  const WS_SEEN_RE = /"label"\s*:\s*"21"|mark_thread_read|mark_read|thread_mark_read|read_receipt|"mark_as_seen"|\/mark_thread|last_read_watermark/i;
+  const WS_TYPING_RE = /"label"\s*:\s*"49"|\/typing|"is_typing"|indicate_activity|"typing_state"|send_typing/i;
+  WebSocket.prototype.send = function (data) {
+    try {
+      if (settings.blockSeen || settings.blockTyping) {
+        let text = '';
+        if (typeof data === 'string') {
+          text = data;
+        } else if (data instanceof ArrayBuffer) {
+          if (data.byteLength <= 16384) text = wsDecoder.decode(new Uint8Array(data));
+        } else if (ArrayBuffer.isView(data)) {
+          if (data.byteLength <= 16384) text = wsDecoder.decode(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+        }
+        if (text) {
+          // Only drop explicit read-receipt / typing MQTT publishes; NEVER drop message sends or sync frames!
+          if (settings.blockSeen && WS_SEEN_RE.test(text) && !/send_message|send_item|"label"\s*:\s*"46"/i.test(text)) {
+            return;
+          }
+          if (settings.blockTyping && WS_TYPING_RE.test(text)) {
+            return;
+          }
+        }
+      }
+    } catch {}
+    return origWsSend.apply(this, arguments);
   };
 
   // --- 1. Bounded URL.createObjectURL hook for E2EE decrypted media blobs ---
@@ -1863,6 +2009,7 @@
       }
     } else if (ev.data.type === 'SYNC_SETTINGS' && ev.data.settings) {
       Object.assign(settings, ev.data.settings);
+      persistPrivacyMirror();
       if (settings.autoFetchEnabled) scheduleFiberScan();
     } else if (ev.data.type === 'TRIGGER_FETCH_MORE') {
       if (CURRENT_PLATFORM === 'instagram') {
@@ -1932,6 +2079,26 @@
         window.postMessage({ source: MSG_SRC_MAIN, type: 'IG_MEDIA_RESOLVED', reqId, result }, '*');
       } catch {
         window.postMessage({ source: MSG_SRC_MAIN, type: 'IG_MEDIA_RESOLVED', reqId, result: null }, '*');
+      }
+    } else if (ev.data.type === 'RESOLVE_ALBUM_MEDIA' && ev.data.reqId) {
+      const { reqId, shortcode, imgSrc, postHint } = ev.data;
+      try {
+        const items = CURRENT_PLATFORM === 'instagram'
+          ? resolveInstagramCarouselSlides({ shortcode, imgSrc })
+          : resolveFacebookPostAlbum({ imgSrc, postHint });
+        window.postMessage({ source: MSG_SRC_MAIN, type: 'ALBUM_MEDIA_RESOLVED', reqId, items }, '*');
+      } catch {
+        window.postMessage({ source: MSG_SRC_MAIN, type: 'ALBUM_MEDIA_RESOLVED', reqId, items: [] }, '*');
+      }
+    } else if (ev.data.type === 'RESOLVE_PROFILE_AVATAR' && ev.data.reqId) {
+      const { reqId, username, fallbackUrl, isCover } = ev.data;
+      try {
+        const result = CURRENT_PLATFORM === 'instagram'
+          ? resolveInstagramProfileAvatarHd({ username, fallbackUrl })
+          : resolveFacebookProfileMediaHd({ fallbackUrl, isCover: Boolean(isCover) });
+        window.postMessage({ source: MSG_SRC_MAIN, type: 'PROFILE_AVATAR_RESOLVED', reqId, result }, '*');
+      } catch {
+        window.postMessage({ source: MSG_SRC_MAIN, type: 'PROFILE_AVATAR_RESOLVED', reqId, result: null }, '*');
       }
     }
   });
@@ -2046,6 +2213,215 @@
     }
 
     return exactMatch || imgMatch || null;
+  }
+
+  // Resolve ALL slides of an Instagram multi-slide Carousel from Relay Store
+  function resolveInstagramCarouselSlides({ shortcode = '', imgSrc = '' } = {}) {
+    const store = igRelayStore || findRelayEnvironment()?.getStore?.();
+    const src = store?.getSource?.();
+    const ids = src?.getRecordIDs?.();
+    if (!src || !ids?.length) return [];
+
+    const imgToken = extractFilenameToken(imgSrc);
+    let targetRec = null;
+
+    for (const id of ids) {
+      const rec = src.get(id);
+      if (!rec || rec.__typename !== 'XDTMediaDict') continue;
+      const cmRefs = rec.carousel_media?.__refs || [];
+      if (cmRefs.length < 2) continue;
+
+      if (shortcode && String(rec.code || '') === shortcode) {
+        targetRec = rec;
+        break;
+      }
+      if (!targetRec && imgToken) {
+        const matched = cmRefs.some((cRef) => {
+          const slide = src.get(cRef);
+          const iv = slide?.image_versions2?.__ref ? src.get(slide.image_versions2.__ref) : null;
+          return (iv?.candidates?.__refs || []).some((cr) => extractFilenameToken(src.get(cr)?.url) === imgToken);
+        });
+        if (matched) {
+          targetRec = rec;
+          break;
+        }
+      }
+    }
+    if (!targetRec) return [];
+
+    const out = [];
+    const seen = new Set();
+    for (const cRef of targetRec.carousel_media.__refs) {
+      const slide = src.get(cRef);
+      const asset = extractRelayMediaAsset(src, slide);
+      if (asset?.url && !seen.has(asset.url)) {
+        seen.add(asset.url);
+        out.push({ kind: asset.kind, url: asset.url });
+      }
+    }
+    return out;
+  }
+
+  // Resolve ALL high-res images of a Facebook multi-photo post by walking React Fiber upward from the hovered <img>
+  function resolveFacebookPostAlbum({ imgSrc = '' } = {}) {
+    const targetImg = imgSrc
+      ? Array.from(document.querySelectorAll('img[src*="scontent"]')).find(
+          (i) => (i.currentSrc || i.src) === imgSrc
+        )
+      : null;
+    const urls = [];
+    const pushUrl = (u) => {
+      if (typeof u === 'string' && /^https?:\/\/.*(scontent|fbcdn\.net)/i.test(u) && !urls.includes(u)) {
+        urls.push(u);
+      }
+    };
+
+    if (targetImg) {
+      const fk = Object.getOwnPropertyNames(targetImg).find((k) => k.startsWith('__reactFiber$'));
+      if (fk) {
+        let f = targetImg[fk];
+        for (let hop = 0; hop < 45 && f; hop++, f = f.return) {
+          const p = f.memoizedProps;
+          if (!p || typeof p !== 'object') continue;
+          const nodes =
+            p.subattachments?.nodes ||
+            p.all_subattachments?.nodes ||
+            p.attachment?.all_subattachments?.nodes ||
+            p.attachment?.subattachments?.nodes ||
+            p.attachments?.[0]?.styles?.attachment?.all_subattachments?.nodes ||
+            null;
+          if (Array.isArray(nodes) && nodes.length >= 2) {
+            for (const n of nodes) {
+              const m = n?.media || n;
+              pushUrl(
+                m?.viewer_image?.uri ||
+                m?.photo_image?.uri ||
+                m?.image?.uri ||
+                m?.imageLow?.uri
+              );
+            }
+            if (urls.length >= 2) break;
+          }
+        }
+      }
+
+      // DOM fallback: collect all post photo <img> inside the same [role="article"]
+      if (urls.length < 2) {
+        const article = targetImg.closest('[role="article"], [role="dialog"]');
+        if (article) {
+          const imgs = article.querySelectorAll('a[href*="/photo"] img[src*="scontent"], a[href*="fbid="] img[src*="scontent"]');
+          for (const im of imgs) {
+            const r = im.getBoundingClientRect();
+            if (r.width >= 90 && r.height >= 90) pushUrl(im.currentSrc || im.src);
+          }
+        }
+      }
+    }
+
+    return urls.map((url) => ({ kind: 'image', url }));
+  }
+
+  // Resolve full-HD Instagram Profile Avatar from Relay Store (XDTUserDict)
+  function resolveInstagramProfileAvatarHd({ username = '', fallbackUrl = '' } = {}) {
+    const store = igRelayStore || findRelayEnvironment()?.getStore?.();
+    const src = store?.getSource?.();
+    const ids = src?.getRecordIDs?.();
+    const cleanUser = String(username || '').replace(/^@/, '').toLowerCase();
+
+    if (src && ids?.length) {
+      for (const id of ids) {
+        const rec = src.get(id);
+        if (!rec) continue;
+        const uname = String(rec.username || '').toLowerCase();
+        if (cleanUser && uname !== cleanUser) continue;
+        if (!cleanUser && rec.__typename !== 'XDTUserDict') continue;
+
+        let bestUrl = '';
+        let bestArea = 0;
+        const hdInfo = rec.hd_profile_pic_url_info?.__ref
+          ? src.get(rec.hd_profile_pic_url_info.__ref)
+          : rec.hd_profile_pic_url_info;
+        if (hdInfo?.url && /^https?:\/\//i.test(hdInfo.url)) {
+          bestUrl = hdInfo.url;
+          bestArea = (Number(hdInfo.width) || 1080) * (Number(hdInfo.height) || 1080);
+        }
+        const hdVers = rec.hd_profile_pic_versions?.__refs || [];
+        for (const vRef of hdVers) {
+          const v = src.get(vRef);
+          if (v?.url && /^https?:\/\//i.test(v.url)) {
+            const area = (Number(v.width) || 0) * (Number(v.height) || 0);
+            if (area >= bestArea) {
+              bestArea = area;
+              bestUrl = v.url;
+            }
+          }
+        }
+        if (!bestUrl && typeof rec.profile_pic_url === 'string' && /^https?:\/\//i.test(rec.profile_pic_url)) {
+          bestUrl = rec.profile_pic_url;
+        }
+        if (bestUrl) {
+          return { url: bestUrl, author: rec.username || rec.full_name || username };
+        }
+      }
+    }
+    return fallbackUrl ? { url: fallbackUrl, author: username } : null;
+  }
+
+  // Resolve full-HD Facebook Profile Avatar / Cover from React Fiber
+  function resolveFacebookProfileMediaHd({ fallbackUrl = '', isCover = false } = {}) {
+    let bestUrl = '';
+    const token = extractFilenameToken(fallbackUrl);
+    const candidates = isCover
+      ? Array.from(document.querySelectorAll('img[src*="scontent"]'))
+      : Array.from(document.querySelectorAll('svg image, img[src*="scontent"]'));
+
+    let targetEl = null;
+    for (const el of candidates) {
+      const u = el.tagName === 'IMG'
+        ? (el.currentSrc || el.src || '')
+        : (el.getAttribute('xlink:href') || el.getAttribute('href') || '');
+      if (u && (u === fallbackUrl || (token && extractFilenameToken(u) === token))) {
+        targetEl = el;
+        break;
+      }
+    }
+
+    if (targetEl) {
+      const fk = Object.getOwnPropertyNames(targetEl).find((k) => k.startsWith('__reactFiber$'));
+      if (fk) {
+        let f = targetEl[fk];
+        for (let hop = 0; hop < 40 && f; hop++, f = f.return) {
+          const p = f.memoizedProps;
+          if (!p || typeof p !== 'object') continue;
+          const tryUrls = isCover
+            ? [
+                p.coverPhoto?.photo?.image?.uri,
+                p.coverPhoto?.photo?.viewer_image?.uri,
+                p.photo?.image?.uri,
+                p.image?.uri,
+              ]
+            : [
+                p.profilePicLarge?.uri,
+                p.profilePicture?.uri,
+                p.profile_picture?.uri,
+                p.user?.profilePicLarge?.uri,
+                p.user?.profile_picture?.uri,
+                p.photo?.image?.uri,
+                p.uri,
+              ];
+          for (const u of tryUrls) {
+            if (typeof u === 'string' && /^https?:\/\/.*(scontent|fbcdn\.net)/i.test(u)) {
+              bestUrl = u;
+              break;
+            }
+          }
+          if (bestUrl) break;
+        }
+      }
+    }
+
+    const finalUrl = bestUrl || fallbackUrl;
+    return finalUrl ? { url: finalUrl, author: '' } : null;
   }
 
   // Boot

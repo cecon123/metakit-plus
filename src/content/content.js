@@ -258,6 +258,9 @@
     downloadIg: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="7 10 12 15 17 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" x2="12" y1="15" y2="3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
     file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 2v4a2 2 0 0 0 2 2h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
     audio: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M19 10v2a7 7 0 0 1-14 0v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" x2="12" y1="19" y2="22" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    album: '<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    expand: '<polyline points="15 3 21 3 21 9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="9 21 3 21 3 15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><line x1="21" x2="14" y1="3" y2="10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><line x1="3" x2="10" y1="21" y2="14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+    close: '<line x1="18" x2="6" y1="6" y2="18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><line x1="6" x2="18" y1="6" y2="18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
   };
 
   function makeSvg(name, size = 13) {
@@ -1607,8 +1610,76 @@
     return false;
   }
 
+  const PRIVACY_BLUR_STYLE_ID = 'metakit-privacy-blur-style';
+  function ensurePrivacyBlurStyles() {
+    if (document.getElementById(PRIVACY_BLUR_STYLE_ID) || !document.head) return;
+    const st = document.createElement('style');
+    st.id = PRIVACY_BLUR_STYLE_ID;
+    st.textContent = `
+      /* Privacy Blur Mode (Alt+B): blurs Messenger & IG Direct thread lists + message bubbles; hover any item to peek! */
+      html.metakit-privacy-blur [role="grid"][aria-label*="Đoạn chat"] [role="row"],
+      html.metakit-privacy-blur [role="grid"][aria-label*="Chats"] [role="row"],
+      html.metakit-privacy-blur [role="navigation"]:not([aria-label="Facebook"]) [role="gridcell"],
+      html.metakit-privacy-blur [role="navigation"]:not([aria-label="Facebook"]) a[href*="/messages/t/"],
+      html.metakit-privacy-blur [role="navigation"]:not([aria-label="Facebook"]) a[href*="/messages/e2ee/"],
+      html.metakit-privacy-blur [role="log"] [role="article"],
+      html.metakit-privacy-blur [role="log"] [role="row"],
+      html.metakit-privacy-blur[data-metakit-ig-direct="1"] [role="navigation"] div[role="button"]:has(img),
+      html.metakit-privacy-blur[data-metakit-ig-direct="1"] [role="main"] [role="article"],
+      html.metakit-privacy-blur[data-metakit-ig-direct="1"] a[aria-label*="Open the profile page"] {
+        filter: blur(8px) !important;
+        transition: filter 150ms cubic-bezier(0.23, 1, 0.32, 1) !important;
+      }
+      html.metakit-privacy-blur [role="grid"][aria-label*="Đoạn chat"] [role="row"]:hover,
+      html.metakit-privacy-blur [role="grid"][aria-label*="Chats"] [role="row"]:hover,
+      html.metakit-privacy-blur [role="navigation"]:not([aria-label="Facebook"]) [role="gridcell"]:hover,
+      html.metakit-privacy-blur [role="navigation"]:not([aria-label="Facebook"]) a[href*="/messages/t/"]:hover,
+      html.metakit-privacy-blur [role="navigation"]:not([aria-label="Facebook"]) a[href*="/messages/e2ee/"]:hover,
+      html.metakit-privacy-blur [role="log"] [role="article"]:hover,
+      html.metakit-privacy-blur [role="log"] [role="row"]:hover,
+      html.metakit-privacy-blur[data-metakit-ig-direct="1"] [role="navigation"] div[role="button"]:has(img):hover,
+      html.metakit-privacy-blur[data-metakit-ig-direct="1"] [role="main"] [role="article"]:hover,
+      html.metakit-privacy-blur[data-metakit-ig-direct="1"] a[aria-label*="Open the profile page"]:hover {
+        filter: none !important;
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  function syncPrivacyBlurRouteAttr() {
+    const isIgDirect = IS_INSTAGRAM && location.pathname.startsWith('/direct');
+    if (isIgDirect) {
+      document.documentElement.setAttribute('data-metakit-ig-direct', '1');
+    } else {
+      document.documentElement.removeAttribute('data-metakit-ig-direct');
+    }
+  }
+
+  function applyPrivacyBlurState(enabled) {
+    const on = Boolean(enabled);
+    syncPrivacyBlurRouteAttr();
+    if (on) ensurePrivacyBlurStyles();
+    document.documentElement.classList.toggle('metakit-privacy-blur', on);
+  }
+
+  // Global Alt+B hotkey to toggle Privacy Blur instantaneously across all FB/IG/Vault tabs
+  document.addEventListener('keydown', (ev) => {
+    if (ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && ev.code === 'KeyB') {
+      const tag = (ev.target?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || ev.target?.isContentEditable) return;
+      ev.preventDefault();
+      const next = !cachedSettings.privacyBlur;
+      cachedSettings = { ...cachedSettings, privacyBlur: next };
+      applyPrivacyBlurState(next);
+      sendBg({ type: 'SAVE_SETTINGS', settings: { privacyBlur: next } });
+    }
+  });
+
   const videoTagWaiters = new Map(); // reqId -> resolve()
+  const albumWaiters = new Map(); // reqId -> resolve(items)
+  const avatarWaiters = new Map(); // reqId -> resolve(result)
   let lastTagVideoPing = 0;
+
   function requestTagVideosNow() {
     const reqId = `tv_${++reqSeq}`;
     return new Promise((resolve) => {
@@ -1624,10 +1695,169 @@
     });
   }
 
+  function resolveAlbumViaMain({ shortcode = '', imgSrc = '' } = {}) {
+    const reqId = `alb_${++reqSeq}`;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        albumWaiters.delete(reqId);
+        resolve([]);
+      }, 3000);
+      albumWaiters.set(reqId, (items) => {
+        clearTimeout(timer);
+        resolve(Array.isArray(items) ? items : []);
+      });
+      window.postMessage({ source: MSG_SRC_ISO, type: 'RESOLVE_ALBUM_MEDIA', reqId, shortcode, imgSrc }, '*');
+    });
+  }
+
+  function resolveProfileAvatarViaMain({ username = '', fallbackUrl = '', isCover = false } = {}) {
+    const reqId = `av_${++reqSeq}`;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        avatarWaiters.delete(reqId);
+        resolve(fallbackUrl ? { url: fallbackUrl, author: username } : null);
+      }, 2500);
+      avatarWaiters.set(reqId, (res) => {
+        clearTimeout(timer);
+        resolve(res);
+      });
+      window.postMessage({ source: MSG_SRC_ISO, type: 'RESOLVE_PROFILE_AVATAR', reqId, username, fallbackUrl, isCover }, '*');
+    });
+  }
+
+  function requestAlbumZipFromBg(items, filename) {
+    const port = ensureMediaPort();
+    if (!port || !items?.length) return Promise.resolve(null);
+    const reqId = `zip_${++reqSeq}`;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        readWaiters.delete(reqId);
+        resolve(null);
+      }, 45_000);
+      readWaiters.set(reqId, {
+        meta: null,
+        chunks: null,
+        resolve: (val) => {
+          clearTimeout(timer);
+          resolve(val);
+        },
+      });
+      try {
+        port.postMessage({ type: 'BUILD_ALBUM_ZIP', reqId, items, filename });
+      } catch {
+        clearTimeout(timer);
+        readWaiters.delete(reqId);
+        resolve(null);
+      }
+    });
+  }
+
+  // Sleek in-page Shadow DOM HD Lightbox for Profile Avatar / Cover HD viewing & downloading
+  function openHdMediaLightbox(url, baseName) {
+    if (!url) return;
+    document.getElementById('metakit-hd-lightbox')?.remove();
+    const host = document.createElement('div');
+    host.id = 'metakit-hd-lightbox';
+    host.style.cssText = 'position:fixed;inset:0;z-index:2147483645;';
+    const shadow = host.attachShadow({ mode: 'open' });
+    const style = document.createElement('style');
+    style.textContent = `
+      .bg {
+        position: fixed; inset: 0; background: rgba(0, 0, 0, 0.88);
+        backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        padding: 64px 28px 28px; box-sizing: border-box;
+        font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+        animation: fadeIn 160ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+      @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+      .bar {
+        position: fixed; top: 0; left: 0; right: 0; height: 60px; padding: 0 20px;
+        display: flex; align-items: center; justify-content: space-between;
+      }
+      .btn {
+        height: 40px; padding: 0 14px; border-radius: 999px; border: 0;
+        background: rgba(58, 59, 60, 0.78); color: #F0F2F5; cursor: pointer;
+        display: inline-flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 600;
+        transition: background-color 130ms ease, transform 110ms ease;
+      }
+      .btn.icon { width: 40px; padding: 0; justify-content: center; }
+      .btn:hover { background: rgba(78, 79, 80, 0.96); }
+      .btn:active { transform: scale(0.95); }
+      .btn.done { background: rgba(34, 139, 64, 0.9); }
+      .photo {
+        max-width: min(92vw, 1080px); max-height: 82vh; width: auto; height: auto;
+        border-radius: 10px; object-fit: contain;
+        box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55); user-select: none;
+      }
+    `;
+    shadow.appendChild(style);
+
+    const bg = document.createElement('div');
+    bg.className = 'bg';
+    const close = () => {
+      document.removeEventListener('keydown', onKey);
+      host.remove();
+    };
+    const onKey = (ev) => {
+      if (ev.key === 'Escape') close();
+    };
+    document.addEventListener('keydown', onKey);
+    bg.addEventListener('click', (ev) => {
+      if (ev.target === bg) close();
+    });
+
+    const bar = document.createElement('div');
+    bar.className = 'bar';
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'btn icon';
+    closeBtn.title = 'Đóng (Esc)';
+    closeBtn.appendChild(makeSvg('close', 20));
+    closeBtn.addEventListener('click', close);
+
+    const dlBtn = document.createElement('button');
+    dlBtn.className = 'btn';
+    dlBtn.appendChild(makeSvg('download', 17));
+    const dlTxt = document.createElement('span');
+    dlTxt.textContent = 'Tải ảnh HD';
+    dlBtn.appendChild(dlTxt);
+    dlBtn.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      dlTxt.textContent = 'Đang tải...';
+      const ok = await downloadRemoteMedia(url, baseName || buildReadableBaseName(IS_INSTAGRAM ? 'ig_avatar' : 'fb_avatar', ''), 'jpg', '');
+      if (ok) {
+        dlBtn.classList.add('done');
+        dlTxt.textContent = 'Đã tải xuống';
+        setTimeout(() => {
+          dlBtn.classList.remove('done');
+          dlTxt.textContent = 'Tải ảnh HD';
+        }, 1600);
+      } else {
+        dlTxt.textContent = 'Tải ảnh HD';
+      }
+    });
+
+    bar.appendChild(closeBtn);
+    bar.appendChild(dlBtn);
+    bg.appendChild(bar);
+
+    const img = document.createElement('img');
+    img.className = 'photo';
+    img.src = url;
+    img.alt = 'Avatar HD';
+    bg.appendChild(img);
+
+    shadow.appendChild(bg);
+    (document.documentElement || document.body).appendChild(host);
+  }
+
   let floatHost = null;
+  let floatBar = null;
   let floatPill = null;
   let floatIconSlot = null;
-  let floatTarget = null; // { kind: 'image'|'video'|'voice', el, url, id, tip }
+  let floatAlbumBtn = null;
+  let floatAlbumIconSlot = null;
+  let floatTarget = null; // { kind: 'image'|'video'|'voice'|'avatar'|'cover', el, url, id, hasAlbum, authorHint }
   let floatHideTimer = null;
   let floatPointerOverPill = false;
 
@@ -1640,16 +1870,30 @@
 
     const style = document.createElement('style');
     style.textContent = `
-      .mk-pill {
+      .mk-bar {
         position: fixed;
         top: 0;
         left: 0;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        pointer-events: none;
+        opacity: 0;
+        transform: translate3d(-9999px, -9999px, 0) scale(0.94);
+        transition: opacity 140ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+      .mk-bar.visible {
+        opacity: 1;
+        pointer-events: auto;
+      }
+      .mk-pill {
+        position: relative;
         width: var(--mk-size, 32px);
         height: var(--mk-size, 32px);
         padding: 0;
         border-radius: 50%;
         border: 0;
-        background: rgba(24, 25, 26, 0.54);
+        background: rgba(24, 25, 26, 0.56);
         backdrop-filter: blur(8px);
         -webkit-backdrop-filter: blur(8px);
         color: rgba(255, 255, 255, 0.94);
@@ -1658,23 +1902,19 @@
         align-items: center;
         justify-content: center;
         cursor: pointer;
-        pointer-events: none;
-        opacity: 0;
-        transform: translate3d(-9999px, -9999px, 0) scale(0.94);
         box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
         user-select: none;
-        transition: opacity 140ms cubic-bezier(0.23, 1, 0.32, 1), background-color 130ms ease;
+        transition: background-color 130ms ease, transform 110ms cubic-bezier(0.23, 1, 0.32, 1);
       }
-      .mk-pill.visible {
-        opacity: 1;
-        pointer-events: auto;
+      .mk-pill.hidden {
+        display: none;
       }
       .mk-pill:hover {
-        background: rgba(24, 25, 26, 0.80);
+        background: rgba(24, 25, 26, 0.82);
         color: #FFFFFF;
       }
       .mk-pill:active {
-        filter: brightness(0.9);
+        transform: scale(0.93);
       }
       .mk-pill.done {
         background: rgba(34, 139, 64, 0.88);
@@ -1698,11 +1938,11 @@
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.34);
         transition: opacity 120ms cubic-bezier(0.23, 1, 0.32, 1) 140ms, transform 120ms cubic-bezier(0.23, 1, 0.32, 1) 140ms;
       }
-      .mk-pill.tip-left[data-tip]::after {
+      .mk-bar.tip-left .mk-pill[data-tip]::after {
         right: auto;
         left: 0;
       }
-      .mk-pill.tip-bottom[data-tip]::after {
+      .mk-bar.tip-bottom .mk-pill[data-tip]::after {
         bottom: auto;
         top: calc(100% + 8px);
         transform: translateY(-3px) scale(0.96);
@@ -1719,6 +1959,20 @@
     `;
     shadow.appendChild(style);
 
+    floatBar = document.createElement('div');
+    floatBar.className = 'mk-bar';
+    floatBar.addEventListener('pointerenter', () => {
+      floatPointerOverPill = true;
+      clearTimeout(floatHideTimer);
+    });
+    floatBar.addEventListener('pointerleave', () => {
+      floatPointerOverPill = false;
+      scheduleHideFloatPill();
+    });
+    floatBar.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+    }, true);
+
     floatPill = document.createElement('button');
     floatPill.type = 'button';
     floatPill.className = 'mk-pill';
@@ -1729,22 +1983,34 @@
     floatIconSlot.appendChild(makeSvg(IS_INSTAGRAM ? 'downloadIg' : 'download', 16));
     floatPill.appendChild(floatIconSlot);
 
-    floatPill.addEventListener('pointerenter', () => {
-      floatPointerOverPill = true;
-      clearTimeout(floatHideTimer);
-    });
-    floatPill.addEventListener('pointerleave', () => {
-      floatPointerOverPill = false;
-      scheduleHideFloatPill();
-    });
-    floatPill.addEventListener('pointerdown', (e) => {
-      e.stopPropagation();
-    }, true);
     floatPill.addEventListener('click', async (e) => {
       e.preventDefault();
       e.stopPropagation();
       const t = floatTarget;
       if (!t || floatPill.dataset.busy === '1') return;
+
+      // Profile Avatar / Cover HD -> resolve highest-res & open fullscreen HD Lightbox!
+      if (t.kind === 'avatar' || t.kind === 'cover') {
+        floatPill.dataset.busy = '1';
+        const origTip = floatPill.getAttribute('data-tip') || 'Xem ảnh HD';
+        floatPill.setAttribute('data-tip', 'Đang lấy ảnh HD...');
+        try {
+          const resolved = await resolveProfileAvatarViaMain({
+            username: t.authorHint || '',
+            fallbackUrl: t.url,
+            isCover: t.kind === 'cover',
+          });
+          const hdUrl = resolved?.url || t.url;
+          const prefix = IS_INSTAGRAM ? 'ig' : 'fb';
+          const kindSlug = t.kind === 'cover' ? 'cover' : 'avatar';
+          const name = buildReadableBaseName(`${prefix}_${kindSlug}`, resolved?.author || t.authorHint || extractAuthorFromScope(t.el));
+          openHdMediaLightbox(hdUrl, name);
+        } catch {}
+        floatPill.setAttribute('data-tip', origTip);
+        floatPill.dataset.busy = '0';
+        return;
+      }
+
       floatPill.dataset.busy = '1';
       const origTip = floatPill.getAttribute('data-tip') || 'Tải xuống';
       floatPill.setAttribute('data-tip', 'Đang tải...');
@@ -1790,12 +2056,13 @@
       } catch {}
 
       if (ok) {
+        const curSz = Number(floatPill.dataset.iconSize) || 16;
         floatPill.classList.add('done');
-        floatIconSlot.replaceChildren(makeSvg('check', 16));
+        floatIconSlot.replaceChildren(makeSvg('check', curSz));
         floatPill.setAttribute('data-tip', 'Đã tải xuống');
         setTimeout(() => {
           floatPill.classList.remove('done');
-          floatIconSlot.replaceChildren(makeSvg(IS_INSTAGRAM ? 'downloadIg' : 'download', 16));
+          floatIconSlot.replaceChildren(makeSvg(IS_INSTAGRAM ? 'downloadIg' : 'download', curSz));
           floatPill.setAttribute('data-tip', origTip);
           floatPill.dataset.busy = '0';
         }, 1600);
@@ -1805,7 +2072,63 @@
       }
     });
 
-    shadow.appendChild(floatPill);
+    // Secondary Carousel / Album bulk-download (.zip) button (only visible on multi-slide posts!)
+    floatAlbumBtn = document.createElement('button');
+    floatAlbumBtn.type = 'button';
+    floatAlbumBtn.className = 'mk-pill hidden';
+    floatAlbumBtn.setAttribute('data-tip', 'Tải tất cả (.zip)');
+    floatAlbumBtn.setAttribute('aria-label', 'Tải tất cả album dạng ZIP');
+    floatAlbumIconSlot = document.createElement('span');
+    floatAlbumIconSlot.className = 'mk-ic';
+    floatAlbumIconSlot.appendChild(makeSvg('album', 15));
+    floatAlbumBtn.appendChild(floatAlbumIconSlot);
+
+    floatAlbumBtn.addEventListener('click', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const t = floatTarget;
+      if (!t || floatAlbumBtn.dataset.busy === '1') return;
+      floatAlbumBtn.dataset.busy = '1';
+      floatAlbumBtn.setAttribute('data-tip', 'Đang đóng gói .zip...');
+      let ok = false;
+      try {
+        const scope = t.el.closest?.('article, [role="article"], [role="dialog"], section');
+        const shortcode = IS_INSTAGRAM ? extractIgShortcodeFromScope(scope) : '';
+        const imgSrc = t.kind === 'image' ? t.url : (IS_INSTAGRAM ? findActiveInstagramPostMedia(scope).imgSrc : '');
+        const items = await resolveAlbumViaMain({ shortcode, imgSrc });
+        if (items.length >= 2) {
+          const prefix = IS_INSTAGRAM ? 'ig_album' : 'fb_album';
+          const author = extractAuthorFromScope(t.el);
+          const zipName = `${buildReadableBaseName(prefix, author)}.zip`;
+          const res = await requestAlbumZipFromBg(items, zipName);
+          if (res?.blob && res.blob.size > 0) {
+            triggerDownload(res.blob, zipName, 'application/zip');
+            ok = true;
+          }
+        }
+      } catch {}
+      if (ok) {
+        floatAlbumBtn.classList.add('done');
+        floatAlbumIconSlot.replaceChildren(makeSvg('check', 15));
+        floatAlbumBtn.setAttribute('data-tip', 'Đã tải album .zip');
+        setTimeout(() => {
+          floatAlbumBtn.classList.remove('done');
+          floatAlbumIconSlot.replaceChildren(makeSvg('album', 15));
+          floatAlbumBtn.setAttribute('data-tip', 'Tải tất cả (.zip)');
+          floatAlbumBtn.dataset.busy = '0';
+        }, 1600);
+      } else {
+        floatAlbumBtn.setAttribute('data-tip', 'Không tìm thấy nhiều ảnh');
+        setTimeout(() => {
+          floatAlbumBtn.setAttribute('data-tip', 'Tải tất cả (.zip)');
+          floatAlbumBtn.dataset.busy = '0';
+        }, 1400);
+      }
+    });
+
+    floatBar.appendChild(floatPill);
+    floatBar.appendChild(floatAlbumBtn);
+    shadow.appendChild(floatBar);
     (document.documentElement || document.body).appendChild(floatHost);
   }
 
@@ -1870,91 +2193,129 @@
     return { left, top, right, bottom };
   }
 
-  // If our target corner overlaps a native FB/IG overlay button (e.g. Reels top-left 40x40 🔇 Volume or IG bottom-left 👤 Tag),
-  // slide cleanly right beside it with an 8px gap AND match its exact diameter & vertical center so it looks 100% native!
-  function avoidNativeButtonCollision(x, y, pillSize, box, alignLeft) {
-    const cx = x + pillSize / 2;
-    const cy = y + pillSize / 2;
-    const els = document.elementsFromPoint(cx, cy);
-    for (const el of els) {
-      if (el.id === 'metakit-dl-portal') continue;
-      const nativeBtn = el.closest?.('[role="button"], button');
-      if (!nativeBtn) continue;
-      const br = nativeBtn.getBoundingClientRect();
-      // Only treat compact corner icon buttons (18px..56px) as collision targets, never full-frame video click overlays!
-      if (br.width < 18 || br.width > 56 || br.height < 18 || br.height > 56) continue;
-      const matchedSize = Math.max(32, Math.min(40, Math.round(Math.min(br.width, br.height))));
-      const nextX = alignLeft ? br.right + 8 : br.left - matchedSize - 8;
-      const nextY = br.top + (br.height - matchedSize) / 2;
-      if (nextX >= box.left + 4 && nextX + matchedSize <= box.right - 4) {
-        return { x: nextX, y: nextY, size: matchedSize };
+  // Multi-pass collision avoidance: slides cleanly past up to 3 adjacent native corner buttons (e.g. Reels 🔇 + ▶)
+  // AND matches the native button's exact diameter (40x40 on FB Reels) & vertical alignment!
+  function avoidNativeButtonCollision(x, y, pillSize, barWidth, box, alignLeft) {
+    let curX = x;
+    let curY = y;
+    let curSize = pillSize;
+    let curBarW = barWidth;
+
+    for (let step = 0; step < 3; step++) {
+      const cx = curX + curSize / 2;
+      const cy = curY + curSize / 2;
+      const els = document.elementsFromPoint(cx, cy);
+      let collided = false;
+      for (const el of els) {
+        if (el.id === 'metakit-dl-portal') continue;
+        const nativeBtn = el.closest?.('[role="button"], button');
+        if (!nativeBtn) continue;
+        const br = nativeBtn.getBoundingClientRect();
+        if (br.width < 18 || br.width > 56 || br.height < 18 || br.height > 56) continue;
+        const matchedSize = Math.max(32, Math.min(40, Math.round(Math.min(br.width, br.height))));
+        const delta = matchedSize - curSize;
+        const nextBarW = curBarW + (barWidth > pillSize ? delta * 2 : delta);
+        const nextX = alignLeft ? br.right + 8 : br.left - nextBarW - 8;
+        const nextY = br.top + (br.height - matchedSize) / 2;
+        if (nextX >= box.left + 4 && nextX + nextBarW <= box.right - 4) {
+          curX = nextX;
+          curY = nextY;
+          curSize = matchedSize;
+          curBarW = nextBarW;
+          collided = true;
+          break;
+        }
       }
+      if (!collided) break;
     }
-    return { x, y, size: pillSize };
+    return { x: curX, y: curY, size: curSize, barWidth: curBarW };
   }
 
   function positionFloatPill(target) {
-    if (!floatPill || !target?.el?.isConnected) return;
+    if (!floatBar || !floatPill || !target?.el?.isConnected) return;
     const vis = getVisibleMediaRect(target.el);
     const box = getTrueMediaBox(target.el);
     if (!vis || !box) {
       hideFloatPillNow();
       return;
     }
+    const showAlbum = Boolean(target.hasAlbum) && floatAlbumBtn;
+    if (floatAlbumBtn) {
+      floatAlbumBtn.classList.toggle('hidden', !showAlbum);
+    }
+
     let pillSize = 32;
+    let barWidth = showAlbum ? pillSize * 2 + 6 : pillSize;
     const pad = 12;
     let x;
     let y;
     let alignLeft = false;
 
+    const isTheaterOrModal = Boolean(
+      /^\/(reel|reels|watch)\b/i.test(location.pathname) ||
+      target.el.closest?.('[role="dialog"]')
+    );
+
     // Anchor strictly to the media's TRUE corner (NEVER clamp an off-screen corner into the middle of the media!)
-    if (IS_INSTAGRAM) {
+    if (target.kind === 'avatar') {
+      x = box.right - barWidth - 6;
+      y = box.bottom - pillSize - 6;
+      floatBar.classList.remove('tip-left', 'tip-bottom');
+    } else if (IS_INSTAGRAM) {
       alignLeft = true;
       if (location.pathname.startsWith('/reels')) {
         x = box.left + pad;
         y = box.top + pad;
-        floatPill.classList.add('tip-left', 'tip-bottom');
+        floatBar.classList.add('tip-left', 'tip-bottom');
       } else {
         x = box.left + pad;
         y = box.bottom - pillSize - pad;
-        floatPill.classList.add('tip-left');
-        floatPill.classList.remove('tip-bottom');
+        floatBar.classList.add('tip-left');
+        floatBar.classList.remove('tip-bottom');
       }
     } else if (target.kind === 'video') {
       alignLeft = true;
       x = box.left + pad;
       y = box.top + pad;
-      floatPill.classList.add('tip-left', 'tip-bottom');
+      floatBar.classList.add('tip-left', 'tip-bottom');
     } else {
-      x = box.right - pillSize - pad;
+      x = box.right - barWidth - pad;
       y = box.bottom - pillSize - pad;
-      floatPill.classList.remove('tip-left', 'tip-bottom');
+      floatBar.classList.remove('tip-left', 'tip-bottom');
     }
 
-    const nudged = avoidNativeButtonCollision(x, y, pillSize, box, alignLeft);
-    x = nudged.x;
-    y = nudged.y;
-    pillSize = nudged.size;
+    if (target.kind !== 'avatar') {
+      const nudged = avoidNativeButtonCollision(x, y, pillSize, barWidth, box, alignLeft);
+      x = nudged.x;
+      y = nudged.y;
+      pillSize = nudged.size;
+      barWidth = nudged.barWidth;
+    }
 
-    // Only show if that true corner is genuinely visible inside the viewport & scroll clip container
-    const minTop = IS_INSTAGRAM ? 4 : 60;
+    // Theater/Reels overlays start near top=0..16px! Only enforce minTop=60 on scrolled FB Feed/Profile pages.
+    const minTop = IS_INSTAGRAM || isTheaterOrModal ? 4 : 60;
     if (
       x < vis.left + 2 ||
-      x + pillSize > vis.right - 2 ||
+      x + barWidth > vis.right - 2 ||
       y < Math.max(vis.top + 2, minTop) ||
       y + pillSize > vis.bottom - 2
     ) {
       hideFloatPillNow();
       return;
     }
-    floatPill.style.setProperty('--mk-size', `${pillSize}px`);
+    floatBar.style.setProperty('--mk-size', `${pillSize}px`);
     const desiredIconSize = pillSize >= 38 ? 18 : 16;
-    if (floatIconSlot && floatPill.dataset.busy !== '1' && floatPill.dataset.iconSize !== String(desiredIconSize)) {
+    const iconName = (target.kind === 'avatar' || target.kind === 'cover')
+      ? 'expand'
+      : (IS_INSTAGRAM ? 'downloadIg' : 'download');
+    const iconSig = `${iconName}_${desiredIconSize}`;
+    if (floatIconSlot && floatPill.dataset.busy !== '1' && floatPill.dataset.iconSig !== iconSig) {
+      floatPill.dataset.iconSig = iconSig;
       floatPill.dataset.iconSize = String(desiredIconSize);
-      floatIconSlot.replaceChildren(makeSvg(IS_INSTAGRAM ? 'downloadIg' : 'download', desiredIconSize));
+      floatIconSlot.replaceChildren(makeSvg(iconName, desiredIconSize));
     }
-    floatPill.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0) scale(1)`;
-    floatPill.classList.add('visible');
+    floatBar.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0) scale(1)`;
+    floatBar.classList.add('visible');
   }
 
   function isFacebookSuggestionCard(el) {
@@ -1978,8 +2339,8 @@
   }
 
   function hideFloatPillNow() {
-    if (!floatPill || floatPill.dataset.busy === '1') return;
-    floatPill.classList.remove('visible');
+    if (!floatBar || floatPill?.dataset.busy === '1' || floatAlbumBtn?.dataset.busy === '1') return;
+    floatBar.classList.remove('visible');
     floatTarget = null;
   }
 
@@ -2001,6 +2362,62 @@
     return alpha >= 0.85;
   }
 
+  function postHasMultipleMedia(el) {
+    const scope = el.closest?.('article, [role="article"], [role="dialog"]');
+    if (!scope) return false;
+    if (IS_INSTAGRAM) {
+      return Boolean(
+        scope.querySelector('button[aria-label="Next"], button[aria-label="Tiếp"], button[aria-label="Go back"], button[aria-label="Quay lại"]')
+      );
+    }
+    const photoLinks = scope.querySelectorAll('a[href*="/photo"] img[src*="scontent"], a[href*="fbid="] img[src*="scontent"]');
+    return photoLinks.length >= 2;
+  }
+
+  function detectProfileAvatarOrCover(stack) {
+    // Detect large profile avatar (>= 96px) or Facebook cover photo (>= 480x160) on profile pages
+    const path = location.pathname;
+    const isIgProfile = IS_INSTAGRAM && /^\/[a-zA-Z0-9._]{2,30}\/?$/.test(path) && !/^\/(explore|reels|direct|stories|accounts)\b/i.test(path);
+    const igUsername = isIgProfile ? path.replace(/^\/|\/$/g, '') : '';
+
+    for (const el of stack) {
+      if (el.closest?.('[role="banner"], [role="navigation"], [role="log"]')) continue;
+      if (IS_INSTAGRAM && isIgProfile && el.tagName === 'IMG') {
+        const src = el.currentSrc || el.src || '';
+        const r = el.getBoundingClientRect();
+        if (src && (src.includes('cdninstagram') || src.includes('fbcdn.net')) && r.width >= 96 && r.width <= 260 && Math.abs(r.width - r.height) < 12 && el.closest('header')) {
+          return { kind: 'avatar', el, url: src, authorHint: igUsername, label: 'Xem & tải Avatar HD' };
+        }
+      }
+      if (!IS_INSTAGRAM) {
+        // Facebook profile avatar (either <svg><image> or circular <img> >= 110px near top of profile)
+        if (el.tagName === 'image' || el.tagName === 'IMAGE' || el.tagName === 'svg' || el.tagName === 'SVG') {
+          const svg = el.tagName.toLowerCase() === 'svg' ? el : el.closest('svg');
+          const imgNode = svg?.querySelector('image');
+          const href = imgNode ? (imgNode.getAttribute('xlink:href') || imgNode.getAttribute('href') || '') : '';
+          if (svg && href && href.includes('scontent')) {
+            const r = svg.getBoundingClientRect();
+            if (r.width >= 110 && r.width <= 260 && Math.abs(r.width - r.height) < 16 && r.top >= 40 && r.top <= 480) {
+              return { kind: 'avatar', el: svg, url: href, authorHint: svg.getAttribute('aria-label') || '', label: 'Xem & tải Avatar HD' };
+            }
+          }
+        }
+        if (el.tagName === 'IMG') {
+          const src = el.currentSrc || el.src || '';
+          if (!src || !src.includes('scontent')) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width >= 110 && r.width <= 260 && Math.abs(r.width - r.height) < 16 && isCircularAvatar(el) && r.top >= 40 && r.top <= 480) {
+            return { kind: 'avatar', el, url: src, authorHint: '', label: 'Xem & tải Avatar HD' };
+          }
+          if (el.getAttribute('data-imgperflogname') === 'profileCoverPhoto' && r.width >= 420 && r.height >= 140) {
+            return { kind: 'cover', el, url: src, authorHint: '', label: 'Xem & tải Ảnh bìa HD' };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
   function detectMediaUnderPointer(x, y) {
     if (!cachedSettings.showMediaDownloadButtons) return null;
     if (location.pathname.startsWith('/stories')) return null;
@@ -2008,27 +2425,17 @@
     const rawStack = document.elementsFromPoint(x, y);
     if (!rawStack || !rawStack.length) return null;
 
-    // Never pierce through an open modal dialog or an opaque occluding surface (prevents background feed photos from triggering inside modals/chat popups!)
     const topDialog = rawStack[0]?.closest?.('[role="dialog"]') || null;
-    const stack = [];
-    for (const el of rawStack) {
-      if (el.id === 'metakit-dl-portal') continue;
-      if (topDialog && !topDialog.contains(el)) break;
-      stack.push(el);
-      if (isOpaqueOccludingLayer(el)) break;
-    }
-    if (!stack.length) return null;
-
-    // If inside Facebook Photo Viewer with native top-right toolbar button already mounted, skip floating pill on that stage
-    const hasPvToolbar = Boolean(document.querySelector('.fbus-pv-dl-btn'));
 
     // Skip Feed photo/video overlay inside Messenger/IG DM pages (Voice download lives cleanly inside the `⋮` menu!)
     if (location.pathname.startsWith('/messages') || location.pathname.startsWith('/direct')) {
       return null;
     }
 
-    // 2. Video (CoreVideoPlayer HD mp4 OR live <video> including SPA-navigated Reels/Watch!)
-    for (const el of stack) {
+    // 1. Video scan on dialog-scoped rawStack (NEVER let opaque Reels scrim/poster divs block finding <video>!)
+    for (const el of rawStack) {
+      if (el.id === 'metakit-dl-portal') continue;
+      if (topDialog && !topDialog.contains(el)) break;
       const vidHolder = el.closest?.('[data-fbus-vid-url]');
       if (vidHolder && !vidHolder.closest('[role="log"]')) {
         const r = vidHolder.getBoundingClientRect();
@@ -2038,6 +2445,7 @@
             el: vidHolder,
             url: vidHolder.getAttribute('data-fbus-vid-url'),
             id: vidHolder.getAttribute('data-fbus-vid-id') || '',
+            hasAlbum: postHasMultipleMedia(vidHolder),
             label: 'Tải video',
           };
         }
@@ -2047,22 +2455,40 @@
         const r = el.getBoundingClientRect();
         if (r.width >= 140 && r.height >= 100) {
           const taggedUrl = el.getAttribute('data-fbus-vid-url') || '';
-          if (!IS_INSTAGRAM && !taggedUrl && Date.now() - lastTagVideoPing > 400) {
+          if (!IS_INSTAGRAM && !taggedUrl && Date.now() - lastTagVideoPing > 300) {
             lastTagVideoPing = Date.now();
             window.postMessage({ source: MSG_SRC_ISO, type: 'TAG_VIDEOS_NOW' }, '*');
           }
-          if (taggedUrl || /^https?:\/\//i.test(src) || IS_INSTAGRAM || src.startsWith('blob:')) {
+          if (taggedUrl || /^https?:\/\//i.test(src) || IS_INSTAGRAM || src.startsWith('blob:') || /^\/(reel|reels|watch)\b/i.test(location.pathname)) {
             return {
               kind: 'video',
               el,
               url: taggedUrl || (/^https?:\/\//i.test(src) ? src : ''),
               id: el.getAttribute('data-fbus-vid-id') || '',
+              hasAlbum: postHasMultipleMedia(el),
               label: 'Tải video',
             };
           }
         }
       }
     }
+
+    // Build opaque-guarded stack for images & avatars (prevents background feed photos from bleeding through modals!)
+    const stack = [];
+    for (const el of rawStack) {
+      if (el.id === 'metakit-dl-portal') continue;
+      if (topDialog && !topDialog.contains(el)) break;
+      stack.push(el);
+      if (isOpaqueOccludingLayer(el)) break;
+    }
+    if (!stack.length) return null;
+
+    // 2. Profile Avatar / Cover HD detection
+    const profileHit = detectProfileAvatarOrCover(stack);
+    if (profileHit) return profileHit;
+
+    // If inside Facebook Photo Viewer with native top-right toolbar button already mounted, skip floating pill on that stage
+    const hasPvToolbar = Boolean(document.querySelector('.fbus-pv-dl-btn'));
 
     // 3. Feed / Post / Comment / IG Images ONLY (strict allowlist -> never appears on "Gợi ý nhóm" / PYMK / nav cards!)
     for (const el of stack) {
@@ -2084,7 +2510,14 @@
       if (r.width < 130 || r.height < 100) continue;
       if (hasPvToolbar && r.width > 320 && r.left < window.innerWidth * 0.78 && location.pathname.startsWith('/photo')) continue;
       if (isCircularAvatar(el)) continue;
-      return { kind: 'image', el, url: src, id: '', label: 'Tải ảnh' };
+      return {
+        kind: 'image',
+        el,
+        url: src,
+        id: '',
+        hasAlbum: postHasMultipleMedia(el),
+        label: 'Tải ảnh',
+      };
     }
 
     return null;
@@ -2093,16 +2526,42 @@
   let pointerRaf = null;
   let lastPointerPos = null;
   let scrollCooldownUntil = 0;
+  let postScrollRecheckTimer = null;
+
+  function refreshHoverAtLastPointer() {
+    if (!lastPointerPos || !cachedSettings.showMediaDownloadButtons || floatPointerOverPill) return;
+    if (Date.now() < scrollCooldownUntil) return;
+    const hit = detectMediaUnderPointer(lastPointerPos.x, lastPointerPos.y);
+    if (hit) {
+      clearTimeout(floatHideTimer);
+      ensureFloatingDownloadPortal();
+      const changed = !floatTarget || floatTarget.el !== hit.el || floatTarget.url !== hit.url || floatTarget.kind !== hit.kind;
+      floatTarget = hit;
+      if (changed && floatPill.dataset.busy !== '1') {
+        const tip = hit.label || (hit.kind === 'video' ? 'Tải video' : 'Tải ảnh');
+        floatPill.setAttribute('data-tip', tip);
+        floatPill.setAttribute('aria-label', tip);
+      }
+      positionFloatPill(hit);
+    } else {
+      scheduleHideFloatPill();
+    }
+  }
 
   function forceHideOnScroll() {
     scrollCooldownUntil = Date.now() + 260;
     floatPointerOverPill = false;
     clearTimeout(floatHideTimer);
-    if (floatPill) {
-      floatPill.classList.remove('visible');
-      floatPill.style.transform = 'translate3d(-9999px, -9999px, 0) scale(0.94)';
+    if (floatBar) {
+      floatBar.classList.remove('visible');
+      floatBar.style.transform = 'translate3d(-9999px, -9999px, 0) scale(0.94)';
     }
     floatTarget = null;
+    // On Reels/Watch pages, wheel switches to the next video without moving the mouse -> re-probe once settled!
+    if (/^\/(reel|reels|watch)\b/i.test(location.pathname)) {
+      clearTimeout(postScrollRecheckTimer);
+      postScrollRecheckTimer = setTimeout(refreshHoverAtLastPointer, 320);
+    }
   }
 
   document.addEventListener('pointermove', (ev) => {
@@ -2112,22 +2571,7 @@
     if (pointerRaf) return;
     pointerRaf = requestAnimationFrame(() => {
       pointerRaf = null;
-      if (!lastPointerPos || floatPointerOverPill || Date.now() < scrollCooldownUntil) return;
-      const hit = detectMediaUnderPointer(lastPointerPos.x, lastPointerPos.y);
-      if (hit) {
-        clearTimeout(floatHideTimer);
-        ensureFloatingDownloadPortal();
-        const changed = !floatTarget || floatTarget.el !== hit.el || floatTarget.url !== hit.url;
-        floatTarget = hit;
-        if (changed && floatPill.dataset.busy !== '1') {
-          const tip = hit.kind === 'video' ? 'Tải video' : (hit.kind === 'voice' ? 'Tải tin nhắn thoại' : 'Tải ảnh');
-          floatPill.setAttribute('data-tip', tip);
-          floatPill.setAttribute('aria-label', tip);
-        }
-        positionFloatPill(hit);
-      } else {
-        scheduleHideFloatPill();
-      }
+      refreshHoverAtLastPointer();
     });
   }, { passive: true });
 
@@ -2161,6 +2605,7 @@
       return;
     }
     const obs = new MutationObserver((mutations) => {
+      syncPrivacyBlurRouteAttr();
       if (!cachedSettings.showMediaDownloadButtons) return;
       let shouldCheckToolbars = false;
       const onStories = location.pathname.startsWith('/stories');
@@ -2236,6 +2681,18 @@
         videoTagWaiters.delete(ev.data.reqId);
         fn();
       }
+    } else if (type === 'ALBUM_MEDIA_RESOLVED' && ev.data.reqId) {
+      const fn = albumWaiters.get(ev.data.reqId);
+      if (fn) {
+        albumWaiters.delete(ev.data.reqId);
+        fn(ev.data.items || []);
+      }
+    } else if (type === 'PROFILE_AVATAR_RESOLVED' && ev.data.reqId) {
+      const fn = avatarWaiters.get(ev.data.reqId);
+      if (fn) {
+        avatarWaiters.delete(ev.data.reqId);
+        fn(ev.data.result || null);
+      }
     }
   });
 
@@ -2245,6 +2702,7 @@
       if (!msg || !msg.type) return;
       if (msg.type === 'SETTINGS_UPDATED' && msg.settings) {
         cachedSettings = msg.settings;
+        applyPrivacyBlurState(msg.settings.privacyBlur);
         window.postMessage({ source: MSG_SRC_ISO, type: 'SYNC_SETTINGS', settings: msg.settings }, '*');
       } else if (msg.type === 'TRIGGER_FETCH_MORE') {
         window.postMessage({ source: MSG_SRC_ISO, type: 'TRIGGER_FETCH_MORE' }, '*');
@@ -2256,6 +2714,7 @@
   sendBg({ type: 'GET_SETTINGS' }).then((s) => {
     if (s) {
       cachedSettings = s;
+      applyPrivacyBlurState(s.privacyBlur);
       window.postMessage({ source: MSG_SRC_ISO, type: 'SYNC_SETTINGS', settings: s }, '*');
     }
   });

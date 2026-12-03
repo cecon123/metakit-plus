@@ -30,6 +30,10 @@ import {
   Instagram,
   MessageCircle,
   Share,
+  Upload,
+  FileCode2,
+  FileJson,
+  EyeOff,
 } from 'lucide-react';
 import {
   buildMessengerThreadUrl,
@@ -42,12 +46,15 @@ import {
   isSystemNoticeText,
 } from '../shared/constants.js';
 import {
+  exportVaultBackup,
   getMediaBlob,
   getSettings,
   getStats,
   getThreadTimeline,
+  importVaultBackup,
   queryMessages,
 } from '../shared/db.js';
+import { buildConversationHtml } from '../shared/html-export.js';
 import { Avatar } from './components/Avatar.jsx';
 
 function sendBg(msg) {
@@ -378,6 +385,14 @@ export function VaultApp() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [draftSettings, setDraftSettings] = useState(null);
 
+  // Export menu & Backup/Restore state
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exportingHtml, setExportingHtml] = useState(false);
+  const [backupLightOnly, setBackupLightOnly] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupStatus, setBackupStatus] = useState('');
+  const restoreInputRef = useRef(null);
+
   // Lightbox state
   const [lightbox, setLightbox] = useState({ open: false, items: [], idx: 0 });
   const lightboxUrlsRef = useRef([]);
@@ -436,6 +451,7 @@ export function VaultApp() {
     setThreads(res.threads || []);
     setRefreshNonce((n) => n + 1);
     applyTheme(s.theme);
+    document.documentElement.classList.toggle('metakit-privacy-blur', Boolean(s.privacyBlur));
 
     setActiveThreadKey((prev) => {
       if (prev && (res.threads || []).some((t) => t.threadKey === prev)) return prev;
@@ -447,6 +463,38 @@ export function VaultApp() {
   useEffect(() => {
     refreshAll();
   }, [refreshAll]);
+
+  // Sync live settings (e.g. Alt+B Privacy Blur toggled from Messenger/Popup) & Alt+B shortcut in Vault
+  useEffect(() => {
+    const onMsg = (msg) => {
+      if (msg?.type === 'SETTINGS_UPDATED' && msg.settings) {
+        setSettings(msg.settings);
+        applyTheme(msg.settings.theme);
+        document.documentElement.classList.toggle('metakit-privacy-blur', Boolean(msg.settings.privacyBlur));
+      }
+    };
+    try {
+      chrome.runtime?.onMessage?.addListener(onMsg);
+    } catch {}
+    const onKey = (ev) => {
+      if (ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && ev.code === 'KeyB') {
+        const tag = (ev.target?.tagName || '').toLowerCase();
+        if (tag === 'input' || tag === 'textarea') return;
+        ev.preventDefault();
+        setSettings((prev) => {
+          const nextBlur = !prev?.privacyBlur;
+          document.documentElement.classList.toggle('metakit-privacy-blur', nextBlur);
+          sendBg({ type: 'SAVE_SETTINGS', settings: { privacyBlur: nextBlur } });
+          return prev ? { ...prev, privacyBlur: nextBlur } : prev;
+        });
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      try { chrome.runtime?.onMessage?.removeListener(onMsg); } catch {}
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [applyTheme]);
 
   // Load active thread timeline
   useEffect(() => {
@@ -646,6 +694,53 @@ export function VaultApp() {
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const slug = cleanSlug(thread.name) || thread.threadKey;
     downloadBlob(blob, `metakit_${slug}_${fmtCompactDate()}.json`, 'application/json');
+    setExportMenuOpen(false);
+  };
+
+  const handleExportHtml = async () => {
+    if (!timeline || exportingHtml) return;
+    setExportingHtml(true);
+    setExportMenuOpen(false);
+    try {
+      const html = await buildConversationHtml({ thread: timeline.thread, items: timeline.items });
+      const blob = new Blob([html], { type: 'text/html; charset=utf-8' });
+      const slug = cleanSlug(timeline.thread.name) || timeline.thread.threadKey;
+      downloadBlob(blob, `metakit_${slug}_${fmtCompactDate()}.html`, 'text/html');
+    } finally {
+      setExportingHtml(false);
+    }
+  };
+
+  const handleBackupVault = async () => {
+    if (backupBusy) return;
+    setBackupBusy(true);
+    setBackupStatus('Đang đóng gói sao lưu...');
+    try {
+      const { blob, ext, counts } = await exportVaultBackup({ includeMedia: !backupLightOnly });
+      downloadBlob(blob, `metakit-backup-${fmtCompactDate()}.${ext}`, blob.type);
+      setBackupStatus(`Đã xuất ${counts.messages} tin nhắn${counts.blobs ? `, ${counts.blobs} tệp media` : ''}.`);
+    } catch (err) {
+      setBackupStatus(`Lỗi sao lưu: ${err?.message || 'Không xác định'}`);
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleRestoreVaultFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || backupBusy) return;
+    setBackupBusy(true);
+    setBackupStatus('Đang khôi phục & gộp dữ liệu...');
+    try {
+      const res = await importVaultBackup(file);
+      await refreshAll();
+      setBackupStatus(`Đã gộp ${res.messages} tin nhắn, ${res.threads} hội thoại${res.blobs ? `, ${res.blobs} tệp media` : ''}.`);
+    } catch (err) {
+      setBackupStatus(`Lỗi khôi phục: ${err?.message || 'Tệp không hợp lệ'}`);
+    } finally {
+      setBackupBusy(false);
+    }
   };
 
   const openSettingsModal = async () => {
@@ -1159,10 +1254,28 @@ export function VaultApp() {
                     <span className="fb-icon-btn"><Search size={18} strokeWidth={2} /></span>
                     <span>Tìm kiếm</span>
                   </button>
-                  <button className="right-quick-item" onClick={handleExportJson}>
-                    <span className="fb-icon-btn"><Share size={18} strokeWidth={2} /></span>
-                    <span>Xuất JSON</span>
-                  </button>
+                  <div className="export-menu-wrap">
+                    <button
+                      className="right-quick-item"
+                      onClick={() => setExportMenuOpen((v) => !v)}
+                      disabled={exportingHtml}
+                    >
+                      <span className="fb-icon-btn"><Share size={18} strokeWidth={2} /></span>
+                      <span>{exportingHtml ? 'Đang xuất...' : 'Xuất chat'}</span>
+                    </button>
+                    {exportMenuOpen && (
+                      <div className="export-popover" role="menu">
+                        <button className="export-popover-item" onClick={handleExportHtml}>
+                          <FileCode2 size={15} strokeWidth={2} />
+                          <span>Xuất HTML (đọc offline)</span>
+                        </button>
+                        <button className="export-popover-item" onClick={handleExportJson}>
+                          <FileJson size={15} strokeWidth={2} />
+                          <span>Xuất JSON (dữ liệu thô)</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -1453,6 +1566,41 @@ export function VaultApp() {
                 >
                   Dọn cache tin thường (giữ tin thu hồi)
                 </button>
+
+                <div className="backup-card">
+                  <div className="backup-card-title">Sao lưu &amp; Khôi phục Vault</div>
+                  <label className="backup-check">
+                    <input
+                      type="checkbox"
+                      checked={backupLightOnly}
+                      onChange={(e) => setBackupLightOnly(e.target.checked)}
+                    />
+                    <span>Chỉ sao lưu văn bản &amp; cài đặt (nhẹ, không kèm media)</span>
+                  </label>
+                  <div className="backup-actions">
+                    <button className="fb-btn sm primary" style={{ flex: 1 }} onClick={handleBackupVault} disabled={backupBusy}>
+                      <Download size={14} strokeWidth={2.2} />
+                      <span>{backupLightOnly ? 'Sao lưu .json' : 'Sao lưu .zip'}</span>
+                    </button>
+                    <button
+                      className="fb-btn sm"
+                      style={{ flex: 1 }}
+                      onClick={() => restoreInputRef.current?.click()}
+                      disabled={backupBusy}
+                    >
+                      <Upload size={14} strokeWidth={2.2} />
+                      <span>Khôi phục</span>
+                    </button>
+                  </div>
+                  {backupStatus && <div className="backup-status">{backupStatus}</div>}
+                </div>
+                <input
+                  ref={restoreInputRef}
+                  type="file"
+                  accept=".zip,.json,application/zip,application/json"
+                  style={{ display: 'none' }}
+                  onChange={handleRestoreVaultFile}
+                />
               </div>
             </>
           )}
@@ -1488,6 +1636,26 @@ export function VaultApp() {
                 ['showMediaDownloadButtons', 'Hiện nút tải ảnh, video, story, voice'],
                 ['notifyBadge', 'Hiện số đếm tin thu hồi trên icon'],
                 ['autoFetchEnabled', 'Tự động tải thêm tin cũ khi mở chat'],
+              ].map(([key, label]) => (
+                <div key={key} className="setting-row">
+                  <span>{label}</span>
+                  <label className="fb-switch">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draftSettings[key])}
+                      onChange={(e) => setDraftSettings({ ...draftSettings, [key]: e.target.checked })}
+                    />
+                    <span className="fb-slider" />
+                  </label>
+                </div>
+              ))}
+
+              <div className="setting-group-label">Quyền riêng tư (Mặc định tắt)</div>
+              {[
+                ['blockSeen', 'Chặn trạng thái Đã xem (Messenger & Instagram)'],
+                ['blockTyping', 'Ẩn trạng thái Đang nhập...'],
+                ['anonymousStory', 'Xem Story ẩn danh (Facebook & Instagram)'],
+                ['privacyBlur', 'Làm mờ riêng tư — Privacy Blur (phím tắt Alt+B)'],
               ].map(([key, label]) => (
                 <div key={key} className="setting-row">
                   <span>{label}</span>

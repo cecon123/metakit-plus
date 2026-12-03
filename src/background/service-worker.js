@@ -3,6 +3,7 @@ import {
   extFromUrl,
   sanitizeDownloadFilename,
 } from '../shared/constants.js';
+import { buildZipBytes } from '../shared/zip.js';
 import {
   clearAllData,
   clearNonUnsentCache,
@@ -123,6 +124,11 @@ async function handleMessage(msg) {
       const next = await saveSettings(msg.settings || {});
       await refreshBadge();
       await broadcastToMessengerTabs({ type: 'SETTINGS_UPDATED', settings: next });
+      try {
+        chrome.runtime.sendMessage({ type: 'SETTINGS_UPDATED', settings: next }, () => {
+          void chrome.runtime.lastError;
+        });
+      } catch {}
       return next;
     }
 
@@ -334,6 +340,61 @@ chrome.runtime.onConnect.addListener((port) => {
         });
         for (let i = 0; i < totalChunks; i++) {
           const slice = buf.subarray(i * STREAM_CHUNK_SIZE, (i + 1) * STREAM_CHUNK_SIZE);
+          port.postMessage({
+            type: 'READ_CHUNK',
+            reqId: msg.reqId,
+            index: i,
+            data: bytesToBase64(slice),
+          });
+        }
+        port.postMessage({ type: 'READ_END', reqId: msg.reqId });
+      } else if (msg.type === 'BUILD_ALBUM_ZIP') {
+        const items = Array.isArray(msg.items) ? msg.items.filter((x) => x && /^https?:\/\//i.test(x.url)) : [];
+        if (!items.length) {
+          port.postMessage({ type: 'READ_ERROR', reqId: msg.reqId, error: 'empty_album' });
+          return;
+        }
+        const zipEntries = [];
+        const CONCURRENCY = 4;
+        let cursor = 0;
+        const workers = Array.from({ length: Math.min(CONCURRENCY, items.length) }, async () => {
+          while (cursor < items.length) {
+            const idx = cursor++;
+            const item = items[idx];
+            try {
+              const resp = await fetch(item.url, { credentials: 'include' });
+              if (!resp.ok) continue;
+              const mime = (resp.headers.get('content-type') || '').split(';')[0].trim();
+              if (mime === 'text/html') continue;
+              const ab = await resp.arrayBuffer();
+              if (!ab.byteLength) continue;
+              const ext = extFromMime(mime) || extFromUrl(item.url) || (item.kind === 'video' ? 'mp4' : 'jpg');
+              zipEntries.push({
+                order: idx,
+                name: `${String(idx + 1).padStart(2, '0')}.${ext}`,
+                data: new Uint8Array(ab),
+              });
+            } catch {}
+          }
+        });
+        await Promise.all(workers);
+        zipEntries.sort((a, b) => a.order - b.order);
+        if (!zipEntries.length) {
+          port.postMessage({ type: 'READ_ERROR', reqId: msg.reqId, error: 'fetch_failed' });
+          return;
+        }
+        const zipBytes = buildZipBytes(zipEntries);
+        const totalChunks = Math.max(1, Math.ceil(zipBytes.byteLength / STREAM_CHUNK_SIZE));
+        port.postMessage({
+          type: 'READ_META',
+          reqId: msg.reqId,
+          mimeType: 'application/zip',
+          filename: msg.filename || 'album.zip',
+          size: zipBytes.byteLength,
+          totalChunks,
+        });
+        for (let i = 0; i < totalChunks; i++) {
+          const slice = zipBytes.subarray(i * STREAM_CHUNK_SIZE, (i + 1) * STREAM_CHUNK_SIZE);
           port.postMessage({
             type: 'READ_CHUNK',
             reqId: msg.reqId,

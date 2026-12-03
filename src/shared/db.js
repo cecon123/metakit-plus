@@ -2,10 +2,12 @@ import {
   DB_NAME,
   DB_VERSION,
   DEFAULT_SETTINGS,
+  extFromMime,
   isSystemNoticeText,
   isValidHttpUrl,
   isVaultedText,
 } from './constants.js';
+import { buildZipBlob, parseZipEntries } from './zip.js';
 
 let dbPromise = null;
 
@@ -1096,4 +1098,140 @@ export async function clearAllData() {
     tx.objectStore(name).clear();
   }
   await txDone(tx);
+}
+
+// --- Full Vault Backup (.zip with media OR lightweight .json) & Smart-Merge Restore ---
+
+export async function exportVaultBackup({ includeMedia = true } = {}) {
+  const db = await openDB();
+  const tx = db.transaction(['messages', 'attachments', 'threads', 'contacts', 'settings'], 'readonly');
+  const [messages, attachments, threads, contacts, settingsRow] = await Promise.all([
+    reqToPromise(tx.objectStore('messages').getAll()),
+    reqToPromise(tx.objectStore('attachments').getAll()),
+    reqToPromise(tx.objectStore('threads').getAll()),
+    reqToPromise(tx.objectStore('contacts').getAll()),
+    reqToPromise(tx.objectStore('settings').get('app')),
+  ]);
+  await txDone(tx);
+
+  const manifest = {
+    app: 'Metakit+',
+    formatVersion: 2,
+    exportedAt: new Date().toISOString(),
+    includeMedia: Boolean(includeMedia),
+    settings: settingsRow?.value || DEFAULT_SETTINGS,
+    threads,
+    contacts,
+    messages,
+    attachments,
+    blobManifest: [],
+  };
+
+  if (!includeMedia) {
+    const jsonStr = JSON.stringify(manifest, null, 2);
+    return {
+      blob: new Blob([jsonStr], { type: 'application/json' }),
+      ext: 'json',
+      counts: { messages: messages.length, attachments: attachments.length, blobs: 0 },
+    };
+  }
+
+  // Read all media blobs in a separate tx and pack into a single ZIP
+  const btx = db.transaction('media_blobs', 'readonly');
+  const blobs = await reqToPromise(btx.objectStore('media_blobs').getAll());
+  await txDone(btx);
+
+  const zipEntries = [];
+  let idx = 0;
+  for (const rec of blobs) {
+    if (!rec?.blobKey || !rec.blob) continue;
+    const ext = extFromMime(rec.mimeType || rec.blob.type) || 'bin';
+    const safePath = `blobs/${String(++idx).padStart(5, '0')}.${ext}`;
+    const bytes = new Uint8Array(await rec.blob.arrayBuffer());
+    zipEntries.push({ name: safePath, data: bytes });
+    manifest.blobManifest.push({
+      blobKey: rec.blobKey,
+      path: safePath,
+      mimeType: rec.mimeType || rec.blob.type || 'application/octet-stream',
+      filename: rec.filename || '',
+      isPreview: Boolean(rec.isPreview),
+    });
+  }
+
+  const enc = new TextEncoder();
+  zipEntries.unshift({ name: 'vault.json', data: enc.encode(JSON.stringify(manifest)) });
+
+  return {
+    blob: buildZipBlob(zipEntries),
+    ext: 'zip',
+    counts: { messages: messages.length, attachments: attachments.length, blobs: manifest.blobManifest.length },
+  };
+}
+
+export async function importVaultBackup(file) {
+  if (!file) throw new Error('Chưa chọn tệp sao lưu');
+  const buf = await file.arrayBuffer();
+  const u8 = new Uint8Array(buf);
+  const isZip = u8.length >= 4 && u8[0] === 0x50 && u8[1] === 0x4b && u8[2] === 0x03 && u8[3] === 0x04;
+
+  let manifest = null;
+  const blobFiles = new Map();
+
+  if (isZip) {
+    const entries = await parseZipEntries(u8);
+    const dec = new TextDecoder();
+    for (const e of entries) {
+      if (e.name === 'vault.json' || e.name.endsWith('/vault.json')) {
+        manifest = JSON.parse(dec.decode(e.data));
+      } else {
+        blobFiles.set(e.name, e.data);
+      }
+    }
+  } else {
+    manifest = JSON.parse(new TextDecoder().decode(u8));
+  }
+
+  if (!manifest || !Array.isArray(manifest.messages)) {
+    throw new Error('Định dạng tệp sao lưu Metakit+ không hợp lệ');
+  }
+
+  // Smart conflict-free merge using upsertBatch (preserves existing unsent messages & edit histories)
+  const CHUNK = 400;
+  const msgs = manifest.messages || [];
+  const atts = manifest.attachments || [];
+  const threads = manifest.threads || [];
+  const contacts = manifest.contacts || [];
+
+  await upsertBatch({ threads, contacts });
+  for (let i = 0; i < msgs.length; i += CHUNK) {
+    await upsertBatch({ messages: msgs.slice(i, i + CHUNK) });
+  }
+  for (let i = 0; i < atts.length; i += CHUNK) {
+    await upsertBatch({ attachments: atts.slice(i, i + CHUNK) });
+  }
+
+  let blobsRestored = 0;
+  if (Array.isArray(manifest.blobManifest) && blobFiles.size > 0) {
+    for (const item of manifest.blobManifest) {
+      if (!item?.blobKey || !item.path) continue;
+      const bytes = blobFiles.get(item.path);
+      if (!bytes) continue;
+      if (await hasMediaBlob(item.blobKey)) continue;
+      await saveMediaBlob({
+        blobKey: item.blobKey,
+        blob: new Blob([bytes], { type: item.mimeType || 'application/octet-stream' }),
+        mimeType: item.mimeType || 'application/octet-stream',
+        filename: item.filename || '',
+        isPreview: Boolean(item.isPreview),
+      });
+      blobsRestored++;
+    }
+  }
+
+  return {
+    messages: msgs.length,
+    attachments: atts.length,
+    threads: threads.length,
+    blobs: blobsRestored,
+  };
 }

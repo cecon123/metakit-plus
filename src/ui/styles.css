@@ -511,6 +511,42 @@ body.fb-popup {
   gap: 6px;
 }
 
+.popup-privacy-strip {
+  padding: 0 14px 8px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.privacy-pill {
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 1px solid var(--fb-divider);
+  background: transparent;
+  color: var(--fb-text-sec);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 130ms ease, color 130ms ease, border-color 130ms ease, transform 110ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .privacy-pill:hover {
+    background: var(--fb-hover);
+    color: var(--fb-text);
+  }
+}
+.privacy-pill:active { transform: scale(0.96); }
+.privacy-pill.active {
+  background: var(--fb-pill-active-bg);
+  color: var(--fb-pill-active-fg);
+  border-color: transparent;
+}
+
 .popup-toolbar {
   padding: 0 14px 10px;
   display: flex;
@@ -1899,4 +1935,101 @@ body.fb-popup {
 }
 @media (max-width: 780px) {
   .vault-left { width: 260px; }
+}
+
+/* Export Chat Popover (HTML / JSON) */
+.export-menu-wrap {
+  position: relative;
+}
+.export-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 196px;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--fb-surface);
+  border: 1px solid var(--fb-divider);
+  box-shadow: var(--fb-shadow-card);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: fbModalIn 140ms var(--ease-out);
+}
+.export-popover-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--fb-text);
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 13.5px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+  transition: background-color 110ms ease;
+}
+.export-popover-item:hover { background: var(--fb-hover); }
+
+/* Backup & Restore Card inside Right Panel Storage Subview */
+.backup-card {
+  margin-top: 4px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--fb-input-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.backup-card-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--fb-text);
+}
+.backup-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 17px;
+  color: var(--fb-text-sec);
+  cursor: pointer;
+}
+.backup-check input {
+  margin-top: 2px;
+  accent-color: var(--fb-accent);
+  flex-shrink: 0;
+}
+.backup-actions {
+  display: flex;
+  gap: 8px;
+}
+.backup-status {
+  font-size: 12px;
+  color: var(--fb-link);
+  line-height: 16px;
+}
+
+/* Vault Privacy Blur Mode (Alt+B): blurs thread list & chat bubbles; hover any item to peek */
+html.metakit-privacy-blur .thread-row .thread-info,
+html.metakit-privacy-blur .thread-row .fb-avatar-wrap,
+html.metakit-privacy-blur .msg-row .msg-bubble-wrap,
+html.metakit-privacy-blur .msg-row .msg-avatar-slot,
+html.metakit-privacy-blur .chat-header-left,
+html.metakit-privacy-blur .right-profile {
+  filter: blur(8px);
+  transition: filter 150ms var(--ease-out);
+}
+html.metakit-privacy-blur .thread-row:hover .thread-info,
+html.metakit-privacy-blur .thread-row:hover .fb-avatar-wrap,
+html.metakit-privacy-blur .msg-row:hover .msg-bubble-wrap,
+html.metakit-privacy-blur .msg-row:hover .msg-avatar-slot,
+html.metakit-privacy-blur .chat-header-left:hover,
+html.metakit-privacy-blur .right-profile:hover {
+  filter: none;
 }
