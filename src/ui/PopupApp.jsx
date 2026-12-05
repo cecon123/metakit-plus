@@ -402,7 +402,7 @@ export function PopupApp() {
           </button>
         </div>
 
-        <button className="popup-link-btn inline-ic" onClick={() => openVault()}>
+        <button className="popup-link-btn" onClick={() => openVault()}>
           <span>Mở Vault</span>
           <ArrowUpRight size={14} strokeWidth={2.2} />
         </button>

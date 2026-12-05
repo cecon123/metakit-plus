@@ -422,4 +422,11 @@ assert.equal(dedupStub[0].attachmentFbid, 'real_img_99');
 assert.ok(injectSrc.includes('isE2eeCategoryEnabled'), 'Background E2EE auto-fetch must honor media category toggles');
 assert.ok(injectSrc.includes('!settings.enabled && !settings.showMediaDownloadButtons'), 'Media downloader must keep working even when auto-save is paused');
 
+// 24. Pass 4 invariants: optimistic row can never overwrite confirmed row, cross-batch attachment redirect, & originalMessageId blob protection
+const htmlSrc = fs.readFileSync(new URL('../src/shared/html-export.js', import.meta.url), 'utf8');
+assert.ok(dbSrc.includes('!isOptimisticMessageId(incoming)'), 'Optimistic incoming row must never supersede a confirmed server row');
+assert.ok(dbSrc.includes('const targetExisting = await reqToPromise(attStore.get(targetAttId))'), 'Attachment migration must merge instead of overwriting existing blobKey');
+assert.ok(dbSrc.includes('r.originalMessageId === targetMsgId'), 'Cross-batch late attachments must redirect to superseding messageId');
+assert.ok(htmlSrc.includes('deduplicateAttachments(attachments)'), 'HTML export must deduplicate attachments');
+
 console.log('ALL SELF-CHECKS PASSED ✓');

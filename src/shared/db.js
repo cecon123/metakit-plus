@@ -307,7 +307,8 @@ export async function upsertBatch({ messages = [], attachments = [], threads = [
       }
 
       // Replace stale optimistic message (same offlineThreadingId OR E2EE `<jid>@msgr.<digits>` <-> `<digits>`)
-      if (!supersededOldId && !incoming.isUnsent) {
+      // Guard: NEVER let an optimistic incoming row supersede a confirmed server row!
+      if (!supersededOldId && !incoming.isUnsent && !isOptimisticMessageId(incoming)) {
         let optRow = null;
         if (incoming.offlineThreadingId && incoming.messageId !== incoming.offlineThreadingId) {
           optRow = await reqToPromise(msgStore.get(incoming.offlineThreadingId));
@@ -319,6 +320,7 @@ export async function upsertBatch({ messages = [], attachments = [], threads = [
             threadRows.find(
               (r) =>
                 r.messageId !== incoming.messageId &&
+                isOptimisticMessageId(r) &&
                 ((incoming.offlineThreadingId && r.offlineThreadingId === incoming.offlineThreadingId) ||
                   (incSuffix &&
                     String(incoming.messageId).includes('@msgr.') &&
@@ -333,6 +335,14 @@ export async function upsertBatch({ messages = [], attachments = [], threads = [
               originalMessageId: optRow.messageId,
               isUnsent: 0,
               unsentTimestampMs: 0,
+            };
+          } else {
+            existing = {
+              ...existing,
+              originalMessageId: existing.originalMessageId || optRow.messageId,
+              text: existing.text || optRow.text || null,
+              stickerId: existing.stickerId || optRow.stickerId || null,
+              hasAttachments: Boolean(existing.hasAttachments || optRow.hasAttachments),
             };
           }
           supersededOldId = optRow.messageId;
@@ -357,12 +367,13 @@ export async function upsertBatch({ messages = [], attachments = [], threads = [
             attStore.index('messageId').getAll(IDBKeyRange.only(supersededOldId))
           );
           for (const a of oldAtts) {
-            const migrated = {
+            const targetAttId = `${merged.messageId}::${a.attachmentFbid}`;
+            const targetExisting = await reqToPromise(attStore.get(targetAttId));
+            const migrated = mergeAttachmentRecord(targetExisting, {
               ...a,
-              id: `${merged.messageId}::${a.attachmentFbid}`,
+              id: targetAttId,
               messageId: merged.messageId,
-              updatedAt: Date.now(),
-            };
+            });
             attStore.put(migrated);
             attStore.delete(a.id);
           }
@@ -385,9 +396,29 @@ export async function upsertBatch({ messages = [], attachments = [], threads = [
   if (attachments.length) {
     const attStore = tx.objectStore('attachments');
     const msgStore = tx.objectStore('messages');
+    const attThreadCache = new Map();
     for (const rawIncoming of attachments) {
       if (!rawIncoming?.messageId || !rawIncoming?.attachmentFbid) continue;
-      const targetMsgId = supersededMap.get(rawIncoming.messageId) || rawIncoming.messageId;
+      let targetMsgId = supersededMap.get(rawIncoming.messageId) || rawIncoming.messageId;
+      let parentMsg = await reqToPromise(msgStore.get(targetMsgId));
+
+      // Cross-batch redirect: if an attachment arrives AFTER its messageId was already superseded in an earlier batch
+      if (!parentMsg && rawIncoming.threadKey) {
+        if (!attThreadCache.has(rawIncoming.threadKey)) {
+          attThreadCache.set(
+            rawIncoming.threadKey,
+            await reqToPromise(msgStore.index('threadKey').getAll(IDBKeyRange.only(rawIncoming.threadKey)))
+          );
+        }
+        const successor = attThreadCache
+          .get(rawIncoming.threadKey)
+          .find((r) => r.originalMessageId === targetMsgId);
+        if (successor) {
+          targetMsgId = successor.messageId;
+          parentMsg = successor;
+        }
+      }
+
       const incoming = targetMsgId === rawIncoming.messageId ? rawIncoming : { ...rawIncoming, messageId: targetMsgId };
       const id = `${incoming.messageId}::${incoming.attachmentFbid}`;
       const existing = await reqToPromise(attStore.get(id));
@@ -401,7 +432,6 @@ export async function upsertBatch({ messages = [], attachments = [], threads = [
       }
 
       // Mark parent message as having attachments if it already exists
-      const parentMsg = await reqToPromise(msgStore.get(incoming.messageId));
       if (parentMsg && (!parentMsg.hasAttachments || !parentMsg.hasOriginalContent)) {
         parentMsg.hasAttachments = true;
         parentMsg.hasOriginalContent = true;
@@ -563,11 +593,12 @@ export async function pruneStorageIfNeeded(maxStorageMB = 500) {
   await new Promise((resolve, reject) => {
     const tx = db.transaction(['messages', 'attachments'], 'readonly');
     const msgIdx = tx.objectStore('messages').index('isUnsent');
-    const req = msgIdx.openKeyCursor(IDBKeyRange.only(1));
+    const req = msgIdx.openCursor(IDBKeyRange.only(1));
     req.onsuccess = () => {
       const cursor = req.result;
       if (cursor) {
-        unsentMessageIds.add(cursor.primaryKey);
+        unsentMessageIds.add(cursor.value.messageId);
+        if (cursor.value.originalMessageId) unsentMessageIds.add(cursor.value.originalMessageId);
         cursor.continue();
       }
     };
@@ -679,6 +710,7 @@ export async function pruneOldNonUnsentBlobs(maxAgeMs = 24 * 60 * 60 * 1000) {
       const c = req.result;
       if (c) {
         unsentMessageIds.add(c.value.messageId);
+        if (c.value.originalMessageId) unsentMessageIds.add(c.value.originalMessageId);
         c.continue();
       }
     };
@@ -1466,7 +1498,10 @@ export async function clearNonUnsentCache() {
     const unsentMsgs = await reqToPromise(
       tx.objectStore('messages').index('isUnsent').getAll(IDBKeyRange.only(1))
     );
-    for (const m of unsentMsgs) unsentIds.add(m.messageId);
+    for (const m of unsentMsgs) {
+      unsentIds.add(m.messageId);
+      if (m.originalMessageId) unsentIds.add(m.originalMessageId);
+    }
     const allAtts = await reqToPromise(tx.objectStore('attachments').getAll());
     for (const a of allAtts) {
       if (unsentIds.has(a.messageId)) {

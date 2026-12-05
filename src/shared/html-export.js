@@ -2,12 +2,12 @@
 
 import {
   buildMessengerThreadUrl,
+  deduplicateAttachments,
   formatBytes,
   formatDuration,
   formatTimestamp,
   getAttachmentFallbackUrl,
   getMeaningfulEditHistory,
-  isRenderableAttachment,
 } from './constants.js';
 import { getMediaBlob } from './db.js';
 
@@ -77,7 +77,7 @@ export async function buildConversationHtml({ thread, items }) {
       parts.push(`<div class="unsent-tag">↺ Đã thu hồi${escHtml(uTime)}</div>`);
     }
 
-    const visibleAtts = attachments.filter(isRenderableAttachment);
+    const visibleAtts = deduplicateAttachments(attachments);
 
     if (message.text) {
       parts.push(`<div class="bubble">${escHtml(message.text)}</div>`);
