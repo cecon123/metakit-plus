@@ -146,6 +146,10 @@ function MessageAttachment({ att, onOpenMedia }) {
   const [remoteFailed, setRemoteFailed] = useState(false);
   const fallbackUrl = useMemo(() => getAttachmentFallbackUrl(att), [att]);
 
+  useEffect(() => {
+    setRemoteFailed(false);
+  }, [att.id, fallbackUrl]);
+
   if (cat === 'xma') {
     const xmaRemote = [att.previewUrl, att.imageUrl, att.previewUrlFallback].find((u) => typeof u === 'string' && /^https?:\/\//i.test(u));
     const imgUrl = mainMedia.url || previewMedia.url || (!remoteFailed ? xmaRemote : '');
@@ -404,14 +408,29 @@ function MessageAttachment({ att, onOpenMedia }) {
 function MediaGridTile({ att, onClick }) {
   const bKey = att.category === 'video' ? (att.previewBlobKey || att.blobKey) : att.blobKey;
   const media = useBlobUrl(bKey);
-  if (!media.url) return null;
+  const [remoteFailed, setRemoteFailed] = useState(false);
+  const remoteThumb = useMemo(() => {
+    if (att.category === 'video') {
+      return [att.previewUrl, att.imageUrl, att.previewUrlFallback].find((u) => typeof u === 'string' && /^https?:\/\//i.test(u)) || '';
+    }
+    return getAttachmentFallbackUrl(att);
+  }, [att]);
+  const fallbackVideoUrl = att.category === 'video' ? getAttachmentFallbackUrl(att) : '';
+
+  useEffect(() => {
+    setRemoteFailed(false);
+  }, [att.id, remoteThumb]);
+
+  const src = media.url || (!remoteFailed ? (remoteThumb || fallbackVideoUrl) : '');
+  if (!src) return null;
+  const isRawVideo = att.category === 'video' && ((media.url && !att.previewBlobKey) || (!media.url && !remoteThumb && Boolean(fallbackVideoUrl)));
 
   return (
     <div className="media-tile" onClick={onClick}>
-      {att.category === 'video' && !att.previewBlobKey ? (
-        <video src={media.url} muted />
+      {isRawVideo ? (
+        <video src={src} muted preload="metadata" onError={() => { if (!media.url) setRemoteFailed(true); }} />
       ) : (
-        <img src={media.url} alt={att.filename || ''} />
+        <img src={src} alt={att.filename || ''} onError={() => { if (!media.url) setRemoteFailed(true); }} />
       )}
       {att.category === 'video' && (
         <div className="media-tile-play">
@@ -476,6 +495,7 @@ export function VaultApp() {
 
   // Export menu & Backup/Restore state
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportMenuRef = useRef(null);
   const [exportingHtml, setExportingHtml] = useState(false);
   const [backupLightOnly, setBackupLightOnly] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
@@ -659,7 +679,7 @@ export function VaultApp() {
     }
   };
 
-  // Open Lightbox with all media attachments in the thread
+  // Open Lightbox with all media attachments in the thread (both local blobs & URL-only items)
   const openGalleryForAttachment = async (clickedAtt, customList = null) => {
     const sourceList = customList || (timeline?.mediaAtts || []).map((x) => x.att);
     revokeLightboxUrls();
@@ -671,19 +691,37 @@ export function VaultApp() {
       const allowXma = Boolean(customList) && att.category === 'xma';
       if (!allowXma && att.category !== 'image' && att.category !== 'gif' && att.category !== 'video') continue;
       const fullKey = att.blobKey || att.previewBlobKey;
-      if (!fullKey) continue;
-      const rec = await getMediaBlob(fullKey);
-      if (!rec?.blob) continue;
-      const url = URL.createObjectURL(rec.blob);
-      lightboxUrlsRef.current.push(url);
+      let blob = null;
+      let url = '';
+      let mimeType = att.mimeType || '';
+      let thumbUrl = '';
 
-      let thumbUrl = att.category !== 'video' ? url : '';
-      if (att.category === 'video' && att.previewBlobKey) {
-        const prev = await getMediaBlob(att.previewBlobKey);
-        if (prev?.blob) {
-          thumbUrl = URL.createObjectURL(prev.blob);
-          lightboxUrlsRef.current.push(thumbUrl);
+      if (fullKey) {
+        const rec = await getMediaBlob(fullKey);
+        if (rec?.blob) {
+          blob = rec.blob;
+          url = URL.createObjectURL(rec.blob);
+          lightboxUrlsRef.current.push(url);
+          mimeType = rec.mimeType || rec.blob.type || mimeType;
+          thumbUrl = att.category !== 'video' ? url : '';
+          if (att.category === 'video' && att.previewBlobKey) {
+            const prev = await getMediaBlob(att.previewBlobKey);
+            if (prev?.blob) {
+              thumbUrl = URL.createObjectURL(prev.blob);
+              lightboxUrlsRef.current.push(thumbUrl);
+            }
+          }
         }
+      }
+
+      if (!url) {
+        const remoteUrl = getAttachmentFallbackUrl(att);
+        if (!remoteUrl) continue;
+        url = remoteUrl;
+        thumbUrl =
+          att.category === 'video'
+            ? [att.previewUrl, att.imageUrl, att.previewUrlFallback].find((u) => typeof u === 'string' && /^https?:\/\//i.test(u)) || ''
+            : remoteUrl;
       }
 
       if (clickedAtt && (att.id === clickedAtt.id || att.attachmentFbid === clickedAtt.attachmentFbid)) {
@@ -691,10 +729,10 @@ export function VaultApp() {
       }
       built.push({
         id: att.id || `${att.messageId}_${att.attachmentFbid}`,
-        blob: rec.blob,
+        blob,
         url,
         thumbUrl,
-        mimeType: rec.mimeType || rec.blob.type,
+        mimeType,
         filename: att.filename || att.category,
         isVideo: att.category === 'video',
       });
@@ -734,6 +772,25 @@ export function VaultApp() {
   }, [lightbox.open, lightbox.idx]);
 
   useEffect(() => () => revokeLightboxUrls(), [revokeLightboxUrls]);
+
+  // Close export popover on outside click or Escape
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const onDown = (e) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target)) {
+        setExportMenuOpen(false);
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') setExportMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [exportMenuOpen]);
 
   const handleToggleTheme = async () => {
     const nextTheme = isDarkNow ? 'light' : 'dark';
@@ -776,6 +833,7 @@ export function VaultApp() {
           filename: a.filename,
           filesize: a.filesize,
           actionUrl: a.actionUrl,
+          url: getAttachmentFallbackUrl(a) || null,
           savedLocally: Boolean(a.blobKey),
         })),
       })),
@@ -870,11 +928,12 @@ export function VaultApp() {
     return incomingSenders.size > 1;
   }, [thread, timeline?.items]);
 
-  // Month-grouped media for right panel drill-down (only saved blobs so empty month headings never appear)
+  // Month-grouped media for right panel drill-down (supports both local blobs & URL-only items in Storage Saver Mode)
   const groupedMedia = useMemo(() => {
     const list = (timeline?.mediaAtts || []).filter(({ att }) => {
-      const hasBlob = Boolean(att.category === 'video' ? (att.previewBlobKey || att.blobKey) : att.blobKey);
-      if (!hasBlob) return false;
+      const hasLocal = Boolean(att.category === 'video' ? (att.previewBlobKey || att.blobKey) : att.blobKey);
+      const hasRemote = Boolean(getAttachmentFallbackUrl(att));
+      if (!hasLocal && !hasRemote) return false;
       if (mediaSubFilter === 'image') return att.category === 'image' || att.category === 'gif';
       if (mediaSubFilter === 'video') return att.category === 'video';
       return true;
@@ -1345,7 +1404,7 @@ export function VaultApp() {
                     <span className="fb-icon-btn"><Search size={18} strokeWidth={2} /></span>
                     <span>Tìm kiếm</span>
                   </button>
-                  <div className="export-menu-wrap">
+                  <div className="export-menu-wrap" ref={exportMenuRef}>
                     <button
                       className="right-quick-item"
                       onClick={() => setExportMenuOpen((v) => !v)}
@@ -1500,24 +1559,37 @@ export function VaultApp() {
                     </div>
                   ) : (
                     <div className="right-list">
-                      {timeline.fileAtts.map(({ att }) => (
-                        <button
-                          key={att.id || `${att.messageId}_${att.attachmentFbid}`}
-                          className="right-list-item"
-                          onClick={async () => {
-                            if (!att.blobKey) return;
-                            const rec = await getMediaBlob(att.blobKey);
-                            if (rec?.blob) downloadBlob(rec.blob, att.filename, rec.mimeType);
-                          }}
-                        >
-                          {att.category === 'audio' ? <Mic size={17} strokeWidth={2} /> : <FileText size={17} strokeWidth={2} />}
-                          <div className="right-item-text">
-                            <div className="right-item-title">{att.filename || (att.category === 'audio' ? 'Tin nhắn thoại' : 'Tệp đính kèm')}</div>
-                            <div className="right-item-sub">{att.filesize ? formatBytes(att.filesize) : (att.mimeType || 'File')}</div>
-                          </div>
-                          <Download size={15} strokeWidth={2} />
-                        </button>
-                      ))}
+                      {timeline.fileAtts.map(({ att }) => {
+                        const fallbackUrl = getAttachmentFallbackUrl(att);
+                        return (
+                          <button
+                            key={att.id || `${att.messageId}_${att.attachmentFbid}`}
+                            className="right-list-item"
+                            onClick={async () => {
+                              if (att.blobKey) {
+                                const rec = await getMediaBlob(att.blobKey);
+                                if (rec?.blob) {
+                                  downloadBlob(rec.blob, att.filename, rec.mimeType);
+                                  return;
+                                }
+                              }
+                              if (fallbackUrl) {
+                                window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
+                              }
+                            }}
+                          >
+                            {att.category === 'audio' ? <Mic size={17} strokeWidth={2} /> : <FileText size={17} strokeWidth={2} />}
+                            <div className="right-item-text">
+                              <div className="right-item-title">{att.filename || (att.category === 'audio' ? 'Tin nhắn thoại' : 'Tệp đính kèm')}</div>
+                              <div className="right-item-sub">
+                                {att.filesize ? formatBytes(att.filesize) : (att.mimeType || 'File')}
+                                {!att.blobKey && fallbackUrl ? ' · URL gốc' : ''}
+                              </div>
+                            </div>
+                            {att.blobKey ? <Download size={15} strokeWidth={2} /> : fallbackUrl ? <ExternalLink size={15} strokeWidth={2} /> : null}
+                          </button>
+                        );
+                      })}
                     </div>
                   )
                 )}
@@ -1898,12 +1970,18 @@ export function VaultApp() {
           <div className="lb-bar-right">
             <button
               className="lb-circle-btn"
-              onClick={() => currentLb?.blob && downloadBlob(currentLb.blob, currentLb.filename, currentLb.mimeType, thread?.name || 'metakit')}
-              data-tip="Tải xuống"
+              onClick={() => {
+                if (currentLb?.blob) {
+                  downloadBlob(currentLb.blob, currentLb.filename, currentLb.mimeType, thread?.name || 'metakit');
+                } else if (currentLb?.url && /^https?:\/\//i.test(currentLb.url)) {
+                  window.open(currentLb.url, '_blank', 'noopener,noreferrer');
+                }
+              }}
+              data-tip={currentLb?.blob ? 'Tải xuống' : 'Mở URL gốc'}
               data-tip-pos="bottom-end"
-              aria-label="Tải xuống"
+              aria-label={currentLb?.blob ? 'Tải xuống' : 'Mở URL gốc'}
             >
-              <Download size={19} strokeWidth={2.2} />
+              {currentLb?.blob ? <Download size={19} strokeWidth={2.2} /> : <ExternalLink size={19} strokeWidth={2.2} />}
             </button>
           </div>
         </div>

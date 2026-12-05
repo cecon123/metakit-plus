@@ -481,9 +481,29 @@ export async function saveMediaBlob({ blobKey, blob, mimeType, filename, isPrevi
 
 export async function linkAttachmentBlob(attachmentId, blobKey, { isPreview = false, mimeType = '', size = 0, status = 'saved' } = {}) {
   const db = await openDB();
-  const tx = db.transaction('attachments', 'readwrite');
+  const tx = db.transaction(['attachments', 'messages'], 'readwrite');
   const store = tx.objectStore('attachments');
-  const existing = await reqToPromise(store.get(attachmentId));
+  let existing = await reqToPromise(store.get(attachmentId));
+
+  // Fallback: if the original messageId was superseded/migrated (e.g. optimistic -> @msgr. OR live -> E2EE unsent tombstone)
+  // while an async E2EE decrypt was in flight, locate the migrated attachment by originalMessageId or attachmentFbid!
+  if (!existing && typeof attachmentId === 'string' && attachmentId.includes('::')) {
+    const sep = attachmentId.indexOf('::');
+    const oldMsgId = attachmentId.slice(0, sep);
+    const fbid = attachmentId.slice(sep + 2);
+    if (fbid) {
+      const allMsgs = await reqToPromise(tx.objectStore('messages').getAll());
+      const successor = allMsgs.find((m) => m?.originalMessageId === oldMsgId);
+      if (successor) {
+        existing = await reqToPromise(store.get(`${successor.messageId}::${fbid}`));
+      }
+      if (!existing) {
+        const allAtts = await reqToPromise(store.getAll());
+        existing = allAtts.find((a) => a?.attachmentFbid === fbid && (!isPreview ? !a.blobKey : !a.previewBlobKey)) || null;
+      }
+    }
+  }
+
   if (existing) {
     if (isPreview) {
       existing.previewBlobKey = blobKey;
@@ -499,7 +519,7 @@ export async function linkAttachmentBlob(attachmentId, blobKey, { isPreview = fa
   await txDone(tx);
 }
 
-export async function linkStickerBlobToMessage(messageId, stickerId, blobKey, mimeType = 'image/webp') {
+export async function linkStickerBlobToMessage(messageId, stickerId, blobKey, mimeType = 'image/webp', playableUrl = '') {
   const db = await openDB();
   const id = `${messageId}::sticker_${stickerId}`;
   const tx = db.transaction(['attachments', 'messages'], 'readwrite');
@@ -513,8 +533,9 @@ export async function linkStickerBlobToMessage(messageId, stickerId, blobKey, mi
     attachmentType: 1,
     category: 'sticker',
     mimeType,
-    blobKey,
-    blobStatus: 'saved',
+    playableUrl: playableUrl || existing?.playableUrl || '',
+    blobKey: blobKey || existing?.blobKey || '',
+    blobStatus: blobKey || existing?.blobKey ? 'saved' : 'url_only',
   }));
   if (msg) {
     msg.hasAttachments = true;

@@ -405,4 +405,11 @@ assert.equal(dedupMediaMsgs.length, 1, 'Media-only optimistic + confirmed twin m
 assert.equal(dedupMediaMsgs[0].messageId, 'mid.$img_1');
 assert.equal(mediaDupMap.get('mid.$img_1')?.[0]?.blobKey, 'att:m1', 'Confirmed media message must absorb blobKey from dropped twin');
 
+// 22. Storage Saver Mode: sticker URL preservation, cache invalidation on prune, & migrated attachment relinking
+const mqSrc = fs.readFileSync(new URL('../src/background/media-queue.js', import.meta.url), 'utf8');
+const dbSrc = fs.readFileSync(new URL('../src/shared/db.js', import.meta.url), 'utf8');
+assert.ok(mqSrc.includes('pruned?.prunedCount > 0) clearMemoryCaches()'), 'media-queue must clear knownSaved after quota prune');
+assert.ok(mqSrc.includes('linkStickerBlobToMessage(messageId, stickerId, \'\''), 'Storage Saver must still persist sticker URLs');
+assert.ok(dbSrc.includes('m?.originalMessageId === oldMsgId'), 'linkAttachmentBlob must follow migrated messageId after E2EE decrypt');
+
 console.log('ALL SELF-CHECKS PASSED ✓');

@@ -24,6 +24,7 @@ import {
   formatDuration,
   formatMessengerPath,
   formatRelativeTime,
+  getAttachmentFallbackUrl,
   isRenderableAttachment,
 } from '../shared/constants.js';
 import { getMediaBlob, getSettings, getStats, queryMessages } from '../shared/db.js';
@@ -73,13 +74,24 @@ function AttachmentSnippet({ atts }) {
 
 function MediaThumb({ attachments }) {
   const [url, setUrl] = useState('');
+  const [remoteFailed, setRemoteFailed] = useState(false);
 
   const visualAtt = attachments?.find((a) => a.blobKey && (a.category === 'image' || a.category === 'gif' || a.category === 'sticker')) ||
-    attachments?.find((a) => a.previewBlobKey);
+    attachments?.find((a) => a.previewBlobKey) ||
+    attachments?.find((a) => (a.category === 'image' || a.category === 'gif' || a.category === 'sticker' || a.category === 'video' || a.category === 'xma') && getAttachmentFallbackUrl(a));
   const blobKey = visualAtt ? (visualAtt.category === 'video' ? visualAtt.previewBlobKey : visualAtt.blobKey) : '';
+  const fallbackImg = visualAtt && !blobKey
+    ? (visualAtt.category === 'video' || visualAtt.category === 'xma'
+      ? [visualAtt.previewUrl, visualAtt.imageUrl, visualAtt.previewUrlFallback].find((u) => typeof u === 'string' && /^https?:\/\//i.test(u)) || ''
+      : getAttachmentFallbackUrl(visualAtt))
+    : '';
 
   useEffect(() => {
-    if (!blobKey) return;
+    setRemoteFailed(false);
+    if (!blobKey) {
+      setUrl('');
+      return;
+    }
     let alive = true;
     let objUrl = '';
     getMediaBlob(blobKey).then((rec) => {
@@ -94,10 +106,18 @@ function MediaThumb({ attachments }) {
         try { URL.revokeObjectURL(objUrl); } catch {}
       }
     };
-  }, [blobKey]);
+  }, [blobKey, fallbackImg]);
 
-  if (!url) return null;
-  return <img className="popup-thumb" src={url} alt="" />;
+  const src = url || (!remoteFailed ? fallbackImg : '');
+  if (!src) return null;
+  return (
+    <img
+      className="popup-thumb"
+      src={src}
+      alt=""
+      onError={() => { if (!url) setRemoteFailed(true); }}
+    />
+  );
 }
 
 export function PopupApp() {

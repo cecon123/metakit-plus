@@ -356,7 +356,9 @@ chrome.runtime.onConnect.addListener((port) => {
           });
         }
         const settings = await getSettings();
-        pruneStorageIfNeeded(settings.maxStorageMB).catch(() => {});
+        pruneStorageIfNeeded(settings.maxStorageMB)
+          .then((r) => { if (r?.prunedCount > 0) clearMemoryCaches(); })
+          .catch(() => {});
         port.postMessage({ type: 'UPLOAD_DONE', transferId: msg.transferId, ok: true });
       } else if (msg.type === 'READ_BLOB') {
         const rec = await getMediaBlob(msg.blobKey);

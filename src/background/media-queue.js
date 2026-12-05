@@ -224,13 +224,21 @@ export async function enqueueAttachments(attachments, { force = false } = {}) {
 export async function enqueueStickerById(messageId, stickerId, urls) {
   if (!messageId || !stickerId || !urls?.length) return;
   const settings = await getSettings();
-  if (!settings.enabled || !settings.saveStickers || settings.storageSaverMode) return;
+  if (!settings.enabled || !settings.saveStickers) return;
+  const validUrls = urls.filter((u) => u && /^https?:\/\//i.test(u));
+  if (!validUrls.length) return;
+
+  // In Storage Saver Mode, still persist the sticker's URL on the attachment row so unsending can force-fetch or render it!
+  if (settings.storageSaverMode) {
+    await linkStickerBlobToMessage(messageId, stickerId, '', 'image/webp', validUrls[0]).catch(() => {});
+    return;
+  }
 
   const blobKey = `sticker:${stickerId}`;
   enqueueJob({
     blobKey,
-    stickerLink: { messageId, stickerId },
-    urls: urls.filter((u) => u && /^https?:\/\//i.test(u)),
+    stickerLink: { messageId, stickerId, url: validUrls[0] },
+    urls: validUrls,
     mimeType: 'image/webp',
     filename: `sticker_${stickerId}.webp`,
     isPreview: false,
@@ -289,7 +297,7 @@ async function linkSavedJob(job, mimeType = '', size = 0) {
   }
   const sLinks = job.stickerLinks?.length ? job.stickerLinks : (job.stickerLink ? [job.stickerLink] : []);
   for (const s of sLinks) {
-    await linkStickerBlobToMessage(s.messageId, s.stickerId, job.blobKey, mimeType || 'image/webp');
+    await linkStickerBlobToMessage(s.messageId, s.stickerId, job.blobKey, mimeType || 'image/webp', s.url || '');
   }
 }
 
@@ -357,7 +365,8 @@ async function processJob(job) {
     if (savesSincePrune >= PRUNE_INTERVAL_SAVES) {
       savesSincePrune = 0;
       const settings = await getSettings();
-      await pruneStorageIfNeeded(settings.maxStorageMB).catch(() => {});
+      const pruned = await pruneStorageIfNeeded(settings.maxStorageMB).catch(() => null);
+      if (pruned?.prunedCount > 0) clearMemoryCaches();
     }
   }
 }
