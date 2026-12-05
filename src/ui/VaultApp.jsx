@@ -199,11 +199,11 @@ function MessageAttachment({ att, onOpenMedia }) {
   if (cat === 'file' || (!mainMedia.blob && cat !== 'image' && cat !== 'gif' && cat !== 'video' && cat !== 'sticker')) {
     if (!mainMedia.blob && cat === 'audio' && fallbackUrl && !remoteFailed) {
       return (
-        <div className="msg-audio-card">
+        <div className="msg-media-box">
           <audio src={fallbackUrl} controls preload="metadata" onError={() => setRemoteFailed(true)} />
-          <div className="msg-audio-meta">
+          <div className="audio-foot">
             <span>{att.playableDurationMs ? `Tin nhắn thoại · ${formatDuration(att.playableDurationMs)}` : 'Tin nhắn thoại (URL gốc)'}</span>
-            <a className="msg-xma-url" href={fallbackUrl} target="_blank" rel="noopener noreferrer" style={{ marginLeft: 'auto' }}>
+            <a className="msg-xma-url" href={fallbackUrl} target="_blank" rel="noopener noreferrer">
               Mở URL gốc ↗
             </a>
           </div>

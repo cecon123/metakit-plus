@@ -2020,7 +2020,7 @@
             } else {
               const rowAnchor = firstHostElement(f);
               const anchor = findTombstonePill(rowAnchor);
-              if (anchor && !taggedUnsentAnchors.has(anchor) && !anchor.hasAttribute('data-fbus-mid')) {
+              if (anchor && !anchor.hasAttribute('data-fbus-mid')) {
                 seenUnsentMids.add(mid);
                 const senderId = i64ToString(p.message.senderId);
                 const isOut = selfUserId

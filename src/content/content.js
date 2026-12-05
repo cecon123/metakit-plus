@@ -486,8 +486,8 @@
 
   function hasRenderableAttachment(att) {
     if (!att) return false;
-    if (att.category === 'xma') {
-      return Boolean(att.blobKey || att.titleText || att.subtitleText || att.actionUrl);
+    if (att.category === 'xma' || Number(att.attachmentType) === 7) {
+      return Boolean(att.blobKey || att.previewBlobKey || att.titleText || att.subtitleText || att.actionUrl);
     }
     return true;
   }
@@ -656,8 +656,9 @@
 
     if (cat === 'xma') {
       let xmaImgShown = false;
-      if (att.blobKey) {
-        const res = await fetchBlobFromBg(att.blobKey);
+      const xmaBlobKey = att.blobKey || att.previewBlobKey;
+      if (xmaBlobKey) {
+        const res = await fetchBlobFromBg(xmaBlobKey);
         if (res?.blob) {
           const u = URL.createObjectURL(res.blob);
           urls.add(u);
@@ -2790,20 +2791,46 @@
     }
   });
 
+  function unmountAllInlineRecoveredCards() {
+    document.querySelectorAll('.fbus-inline-host').forEach((host) => host.remove());
+    document.querySelectorAll('[data-fbus-orig-hidden="1"]').forEach((el) => {
+      el.style.removeProperty('display');
+      el.removeAttribute('data-fbus-orig-hidden');
+    });
+    document.querySelectorAll('[data-fbus-edited="1"], [data-fbus-mid]').forEach((el) => {
+      el.style.removeProperty('font-style');
+      el.removeAttribute('data-fbus-edited');
+      el.removeAttribute('data-fbus-mid');
+      el.removeAttribute('data-fbus-slot');
+    });
+    cleanupDetachedCards();
+  }
+
+  function applyLiveSettings(nextSettings, { isBoot = false } = {}) {
+    if (!nextSettings) return;
+    const prevShowInline = cachedSettings.showInlineRecovered;
+    cachedSettings = nextSettings;
+    applyPrivacyBlurState(nextSettings.privacyBlur);
+    if (!nextSettings.showMediaDownloadButtons) {
+      hideFloatPillNow();
+      document.querySelectorAll('.fbus-story-dl-btn, .fbus-pv-dl-btn').forEach((el) => el.remove());
+    } else {
+      scheduleMediaDownloadScan();
+    }
+    if (!nextSettings.enabled || !nextSettings.showInlineRecovered) {
+      unmountAllInlineRecoveredCards();
+    } else if (!isBoot && !prevShowInline && nextSettings.showInlineRecovered) {
+      window.postMessage({ source: MSG_SRC_ISO, type: 'RESCAN_DOM' }, '*');
+    }
+    window.postMessage({ source: MSG_SRC_ISO, type: 'SYNC_SETTINGS', settings: nextSettings }, '*');
+  }
+
   // Listen for commands from Service Worker (settings updates, manual auto-fetch trigger)
   try {
     chrome.runtime.onMessage.addListener((msg) => {
       if (!msg || !msg.type) return;
       if (msg.type === 'SETTINGS_UPDATED' && msg.settings) {
-        cachedSettings = msg.settings;
-        applyPrivacyBlurState(msg.settings.privacyBlur);
-        if (!msg.settings.showMediaDownloadButtons) {
-          hideFloatPillNow();
-          document.querySelectorAll('.fbus-story-dl-btn, .fbus-pv-dl-btn').forEach((el) => el.remove());
-        } else {
-          scheduleMediaDownloadScan();
-        }
-        window.postMessage({ source: MSG_SRC_ISO, type: 'SYNC_SETTINGS', settings: msg.settings }, '*');
+        applyLiveSettings(msg.settings, { isBoot: false });
       } else if (msg.type === 'TRIGGER_FETCH_MORE') {
         window.postMessage({ source: MSG_SRC_ISO, type: 'TRIGGER_FETCH_MORE' }, '*');
       }
@@ -2812,10 +2839,6 @@
 
   // Load initial settings & sync to inject.js
   sendBg({ type: 'GET_SETTINGS' }).then((s) => {
-    if (s) {
-      cachedSettings = s;
-      applyPrivacyBlurState(s.privacyBlur);
-      window.postMessage({ source: MSG_SRC_ISO, type: 'SYNC_SETTINGS', settings: s }, '*');
-    }
+    if (s) applyLiveSettings(s, { isBoot: true });
   });
 })();

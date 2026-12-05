@@ -164,6 +164,7 @@ export async function parseZipEntries(input) {
     const lNameLen = dv.getUint16(localOffset + 26, true);
     const lExtraLen = dv.getUint16(localOffset + 28, true);
     const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+    if (dataStart > bytes.byteLength || dataStart + compSize > bytes.byteLength) continue;
     const slice = bytes.subarray(dataStart, dataStart + compSize);
 
     let data;
