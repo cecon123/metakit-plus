@@ -395,6 +395,11 @@ export async function upsertBatch({ messages = [], attachments = [], threads = [
       attStore.put(merged);
       savedAttachments.push(merged);
 
+      // Remove stale IG `stub_<messageId>` placeholder once a real hydrated attachment arrives for this message
+      if (!String(incoming.attachmentFbid).startsWith('stub_')) {
+        attStore.delete(`${incoming.messageId}::stub_${incoming.messageId}`);
+      }
+
       // Mark parent message as having attachments if it already exists
       const parentMsg = await reqToPromise(msgStore.get(incoming.messageId));
       if (parentMsg && (!parentMsg.hasAttachments || !parentMsg.hasOriginalContent)) {

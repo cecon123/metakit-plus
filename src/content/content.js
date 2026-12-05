@@ -1833,7 +1833,11 @@
   // Sleek in-page Shadow DOM HD Lightbox for Profile Avatar / Cover HD viewing & downloading
   function openHdMediaLightbox(url, baseName) {
     if (!url) return;
-    document.getElementById('metakit-hd-lightbox')?.remove();
+    const prevLb = document.getElementById('metakit-hd-lightbox');
+    if (prevLb) {
+      if (typeof prevLb.__mkClose === 'function') prevLb.__mkClose();
+      else prevLb.remove();
+    }
     const host = document.createElement('div');
     host.id = 'metakit-hd-lightbox';
     host.style.cssText = 'position:fixed;inset:0;z-index:2147483645;';
@@ -1877,6 +1881,7 @@
       document.removeEventListener('keydown', onKey);
       host.remove();
     };
+    host.__mkClose = close;
     const onKey = (ev) => {
       if (ev.key === 'Escape') close();
     };
@@ -2792,6 +2797,12 @@
       if (msg.type === 'SETTINGS_UPDATED' && msg.settings) {
         cachedSettings = msg.settings;
         applyPrivacyBlurState(msg.settings.privacyBlur);
+        if (!msg.settings.showMediaDownloadButtons) {
+          hideFloatPillNow();
+          document.querySelectorAll('.fbus-story-dl-btn, .fbus-pv-dl-btn').forEach((el) => el.remove());
+        } else {
+          scheduleMediaDownloadScan();
+        }
         window.postMessage({ source: MSG_SRC_ISO, type: 'SYNC_SETTINGS', settings: msg.settings }, '*');
       } else if (msg.type === 'TRIGGER_FETCH_MORE') {
         window.postMessage({ source: MSG_SRC_ISO, type: 'TRIGGER_FETCH_MORE' }, '*');

@@ -12,8 +12,16 @@
   const PRIVACY_CACHE_KEY = '__metakit_privacy_flags__';
   const settings = {
     enabled: true,
+    showMediaDownloadButtons: true,
     autoFetchEnabled: true,
     autoFetchPages: 3,
+    maxFileSizeMB: 50,
+    saveImages: true,
+    saveGifs: true,
+    saveStickers: true,
+    saveVideos: true,
+    saveAudio: true,
+    saveFiles: true,
     blockSeen: false,
     blockTyping: false,
     anonymousStory: false,
@@ -871,12 +879,25 @@
     }
   }
 
+  function isE2eeCategoryEnabled(category) {
+    switch (category) {
+      case 'image': return settings.saveImages !== false;
+      case 'gif': return settings.saveGifs !== false;
+      case 'sticker': return settings.saveStickers !== false;
+      case 'video': return settings.saveVideos !== false;
+      case 'audio': return settings.saveAudio !== false;
+      case 'file':
+      default: return settings.saveFiles !== false;
+    }
+  }
+
   function maybeAutoFetchE2eeAttachment(rawVal, rec) {
     if (!settings.enabled || CURRENT_PLATFORM !== 'facebook') return;
     if (!rec || rec.transportKey !== 'WhatsApp' || rec.category === 'xma') return;
+    if (!isE2eeCategoryEnabled(rec.category)) return;
     const fbid = String(rec.attachmentFbid || '');
     if (!fbid || fbid === '0' || /^\d+$/.test(fbid) || e2eeAutoFetched.has(fbid)) return;
-    const maxBytes = 50 * 1024 * 1024;
+    const maxBytes = Math.max(1, Number(settings.maxFileSizeMB) || 50) * 1024 * 1024;
     if (rec.filesize > maxBytes) return;
     e2eeAutoFetched.add(fbid);
     if (e2eeAutoFetched.size > 600) {
@@ -1352,6 +1373,7 @@
       const aliveThreadKeys = new Set();
       const aliveOtids = new Set();
       const aliveOutgoingSigs = [];
+      const aliveOutgoingMediaTs = [];
       for (const id of ids) {
         try {
           const rec = src.get(id);
@@ -1398,8 +1420,9 @@
           }
 
           const isOutgoing = Boolean(selfUserId && senderId && senderId === selfUserId);
-          if (isOutgoing && !isUnsent && text) {
-            aliveOutgoingSigs.push({ threadKey, text, tsMs });
+          if (isOutgoing && !isUnsent) {
+            if (text) aliveOutgoingSigs.push({ threadKey, text, tsMs });
+            else aliveOutgoingMediaTs.push({ threadKey, tsMs });
           }
           const prevKnown = igKnownMsgs.get(mid);
           igKnownMsgs.set(mid, {
@@ -1619,15 +1642,19 @@
             const supersededByOtid = Boolean(info.otid && aliveOtids.has(info.otid));
             const supersededByOutgoingEcho = Boolean(
               info.isOutgoing &&
-              info.text &&
-              aliveOutgoingSigs.some(
-                (s) =>
-                  s.threadKey === info.threadKey &&
-                  s.text === info.text &&
-                  Math.abs(s.tsMs - info.timestampMs) <= 120_000
-              )
+              (info.text
+                ? aliveOutgoingSigs.some(
+                    (s) =>
+                      s.threadKey === info.threadKey &&
+                      s.text === info.text &&
+                      Math.abs(s.tsMs - info.timestampMs) <= 120_000
+                  )
+                : aliveOutgoingMediaTs.some(
+                    (s) => s.threadKey === info.threadKey && Math.abs(s.tsMs - info.timestampMs) <= 15_000
+                  ))
             );
-            const tooFreshOutgoing = Boolean(info.isOutgoing && nowMs - (info.firstSeenAt || 0) < 3500);
+            const freshGraceMs = info.text ? 3500 : 15_000;
+            const tooFreshOutgoing = Boolean(info.isOutgoing && nowMs - (info.firstSeenAt || 0) < freshGraceMs);
             igKnownMsgs.delete(mid);
             if (supersededByOtid || supersededByOutgoingEcho || tooFreshOutgoing) {
               continue;
@@ -1941,10 +1968,10 @@
 
   function runFiberScan({ manualFetch = false } = {}) {
     fiberScanTimer = null;
-    if (!settings.enabled) return;
+    if (!settings.enabled && !settings.showMediaDownloadButtons) return;
 
     // Always tag live <video> elements via fast upward fiber walk FIRST (immune to Newsfeed MAX_VISITS truncation!)
-    if (CURRENT_PLATFORM === 'facebook') {
+    if (CURRENT_PLATFORM === 'facebook' && settings.showMediaDownloadButtons) {
       tagAllDomVideos();
     }
 
@@ -1974,6 +2001,7 @@
       if (p && typeof p === 'object') {
         // (A) Unsent message component — match ONLY ONE canonical row element per messageId!
         if (
+          settings.enabled &&
           p.message &&
           p.message.messageId &&
           p.message.isUnsent === true &&
@@ -2018,6 +2046,7 @@
 
         // (B) Attachment component -> capture E2EE data: / blob: media (both singular p.attachment & array p.attachments!)
         if (
+          settings.enabled &&
           p.attachment &&
           p.attachment.attachmentFbid &&
           p.attachment.messageId &&
@@ -2060,7 +2089,7 @@
                 if (audioUrl) hostEl.setAttribute('data-fbus-voice-url', audioUrl);
                 if (fname) hostEl.setAttribute('data-fbus-voice-name', fname);
               }
-              if (!capturedMediaKeys.has(`${att.messageId}::${att.attachmentFbid}`)) {
+              if (settings.enabled && !capturedMediaKeys.has(`${att.messageId}::${att.attachmentFbid}`)) {
                 captureAttachmentFromHost(att, hostEl).catch(() => {});
               }
             }
@@ -2141,7 +2170,7 @@
     window.postMessage({ source: MSG_SRC_MAIN, type: 'MEDIA_DOM_UPDATED' }, '*');
 
     // Trigger gentle throttled auto-fetch on open Messenger conversations
-    if (scrollListsToFetch.length && (manualFetch || settings.autoFetchEnabled)) {
+    if (settings.enabled && scrollListsToFetch.length && (manualFetch || settings.autoFetchEnabled)) {
       const now = Date.now();
       const maxPages = Math.max(1, Number(settings.autoFetchPages) || 3);
       if (manualFetch || now - lastAutoFetchAt >= 1800) {

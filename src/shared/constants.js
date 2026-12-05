@@ -243,8 +243,15 @@ function mergeAttachmentsPair(winner, loser) {
 // 2. Identical blobKey / previewBlobKey / CDN filename token / (category + filename + filesize)
 // 3. Duplicate XMA link cards sharing the same title or normalized actionUrl (incl. l.facebook.com shims)
 export function deduplicateAttachments(atts = []) {
-  const list = Array.isArray(atts) ? atts.filter(isRenderableAttachment) : [];
+  let list = Array.isArray(atts) ? atts.filter(isRenderableAttachment) : [];
   if (list.length <= 1) return list;
+
+  // Drop Instagram fallback `stub_*` placeholder cards whenever the message has ANY real hydrated attachment
+  const hasRealAtt = list.some((a) => !String(a.attachmentFbid || '').startsWith('stub_'));
+  if (hasRealAtt) {
+    list = list.filter((a) => !String(a.attachmentFbid || '').startsWith('stub_'));
+    if (list.length <= 1) return list;
+  }
 
   const byFbid = new Map();
   for (const a of list) {

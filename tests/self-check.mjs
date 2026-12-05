@@ -412,4 +412,14 @@ assert.ok(mqSrc.includes('pruned?.prunedCount > 0) clearMemoryCaches()'), 'media
 assert.ok(mqSrc.includes('linkStickerBlobToMessage(messageId, stickerId, \'\''), 'Storage Saver must still persist sticker URLs');
 assert.ok(dbSrc.includes('m?.originalMessageId === oldMsgId'), 'linkAttachmentBlob must follow migrated messageId after E2EE decrypt');
 
+// 23. Instagram stub_* placeholder collapse + inject.js E2EE category/size settings & independent media downloader
+const dedupStub = deduplicateAttachments([
+  { attachmentFbid: 'stub_m99', category: 'xma', titleText: 'Hình ảnh đính kèm' },
+  { attachmentFbid: 'real_img_99', category: 'image', playableUrl: 'https://scontent.cdninstagram.com/v/photo_99.jpg' },
+]);
+assert.equal(dedupStub.length, 1, 'Must drop IG stub_* placeholder whenever real hydrated attachment exists');
+assert.equal(dedupStub[0].attachmentFbid, 'real_img_99');
+assert.ok(injectSrc.includes('isE2eeCategoryEnabled'), 'Background E2EE auto-fetch must honor media category toggles');
+assert.ok(injectSrc.includes('!settings.enabled && !settings.showMediaDownloadButtons'), 'Media downloader must keep working even when auto-save is paused');
+
 console.log('ALL SELF-CHECKS PASSED ✓');
