@@ -238,11 +238,51 @@ function mergeAttachmentsPair(winner, loser) {
   };
 }
 
+function isTempOrOptimisticAttachment(a) {
+  if (!a) return false;
+  if (a.fromOptimistic) return true;
+  const fbid = String(a.attachmentFbid || '');
+  if (/^(?:local|temp|client|opt)[_:]/i.test(fbid)) return true;
+  // On E2EE (WhatsApp), server-confirmed attachments use 32-48 char base64url hashes; pure digits are local upload placeholders
+  if (a.transportKey === 'WhatsApp' && /^\d{8,}$/.test(fbid)) return true;
+  return false;
+}
+
+function isConfirmedE2eeHashFbid(a) {
+  const fbid = String(a?.attachmentFbid || '');
+  return a?.transportKey === 'WhatsApp' && fbid.length >= 32 && /[A-Za-z_-]/.test(fbid) && !fbid.includes('_item_');
+}
+
+function hasRemoteMediaUrl(a) {
+  return Boolean(
+    isValidHttpUrl(a?.playableUrl) ||
+    isValidHttpUrl(a?.playableUrlFallback) ||
+    isValidHttpUrl(a?.previewUrl) ||
+    isValidHttpUrl(a?.imageUrl)
+  );
+}
+
+function dimensionsCompatible(a, b) {
+  const aw = Number(a?.previewWidth) || 0;
+  const ah = Number(a?.previewHeight) || 0;
+  const bw = Number(b?.previewWidth) || 0;
+  const bh = Number(b?.previewHeight) || 0;
+  if (!aw || !ah || !bw || !bh) return true;
+  if (aw === bw && ah === bh) return true;
+  // Same aspect ratio within 4% (handles Facebook server resize/re-encode of optimistic uploads)
+  const ar = aw / ah;
+  const br = bw / bh;
+  return Math.abs(ar - br) / Math.max(ar, br) <= 0.04;
+}
+
 // Collapse duplicate attachments within the same message:
-// 1. ReStore `attachment_items` (`<parentFbid>_item_N`) duplicates of parent `<parentFbid>`
-// 2. Identical blobKey / previewBlobKey / CDN filename token / (category + filename + filesize)
-// 3. Duplicate XMA link cards sharing the same title or normalized actionUrl (incl. l.facebook.com shims)
-export function deduplicateAttachments(atts = []) {
+// 1. Drop IG `stub_*` fallback placeholders when real attachments exist
+// 2. ReStore `attachment_items` (`<parentFbid>_item_N`) duplicates of parent `<parentFbid>`
+// 3. Exact blob content signature (`blobSigByKey`), identical `blobKey`, `previewBlobKey`, CDN token,
+//    exact `(category, filesize)` (works for E2EE with empty filename & Cloud renamed files!),
+//    exact video/audio duration + dimensions, or XMA title / normalized actionUrl (incl. l.facebook.com shims)
+// 4. Optimistic/local upload placeholder paired with server-confirmed attachment of the same category
+export function deduplicateAttachments(atts = [], blobSigByKey = null) {
   let list = Array.isArray(atts) ? atts.filter(isRenderableAttachment) : [];
   if (list.length <= 1) return list;
 
@@ -263,9 +303,14 @@ export function deduplicateAttachments(atts = []) {
 
   const keysFor = (a) => {
     const keys = [];
-    if (a.blobKey) keys.push(`blob:${a.blobKey}`);
+    const cat = a.category || 'other';
+    if (a.blobKey) {
+      keys.push(`blob:${a.blobKey}`);
+      const bSig = blobSigByKey?.get?.(a.blobKey);
+      if (bSig) keys.push(`bsig:${cat}:${bSig}`);
+    }
     if (a.previewBlobKey && !a.blobKey) {
-      keys.push(`pblob:${a.category === 'xma' ? 'xma' : 'media'}:${a.previewBlobKey}`);
+      keys.push(`pblob:${cat === 'xma' ? 'xma' : 'media'}:${a.previewBlobKey}`);
     }
     const toks = new Set(
       [
@@ -275,13 +320,27 @@ export function deduplicateAttachments(atts = []) {
       ].filter(Boolean)
     );
     for (const tok of toks) {
-      keys.push(`tok:${a.category || 'other'}:${tok}`);
+      keys.push(`tok:${cat}:${tok}`);
       if (tok.length >= 14) keys.push(`tok_any:${tok}`);
     }
-    if (a.filename && a.filesize > 0) {
-      keys.push(`file:${a.category || 'other'}:${a.filename.toLowerCase()}:${a.filesize}`);
+    const fsize = Number(a.filesize) || 0;
+    if (fsize > 0) {
+      if (a.filename) {
+        keys.push(`file:${cat}:${a.filename.toLowerCase()}:${fsize}`);
+      }
+      // Byte-exact filesize match on the same message catches E2EE (empty filename) & Cloud (renamed filename)
+      if (fsize >= 1024 && cat !== 'xma') {
+        const w = Number(a.previewWidth) || 0;
+        const h = Number(a.previewHeight) || 0;
+        keys.push(`size:${cat}:${fsize}`);
+        if (w > 0 && h > 0) keys.push(`size_dim:${cat}:${fsize}:${w}x${h}`);
+      }
     }
-    if (a.category === 'xma') {
+    const dur = Number(a.playableDurationMs) || 0;
+    if (dur > 0 && (cat === 'video' || cat === 'audio')) {
+      keys.push(`dur:${cat}:${Math.round(dur / 500)}:${Number(a.previewWidth) || 0}x${Number(a.previewHeight) || 0}`);
+    }
+    if (cat === 'xma') {
       if (a.titleText) keys.push(`xma_title:${a.titleText.trim().toLowerCase()}`);
       const normUrl = normalizeXmaUrl(a.actionUrl);
       if (normUrl) keys.push(`xma_url:${normUrl}`);
@@ -331,7 +390,53 @@ export function deduplicateAttachments(atts = []) {
     out.push(a);
     for (const k of keys) seenKeys.set(k, idx);
   }
-  return out;
+
+  if (out.length <= 1) return out;
+
+  // Pass 2: Collapse remaining optimistic/local upload placeholders paired with a server-confirmed attachment
+  // of the same category & compatible dimensions (handles Cloud re-encoded uploads where filesize differs!).
+  const droppedIdx = new Set();
+  for (let i = 0; i < out.length; i++) {
+    if (droppedIdx.has(i)) continue;
+    for (let j = i + 1; j < out.length; j++) {
+      if (droppedIdx.has(j)) continue;
+      const a = out[i];
+      const b = out[j];
+      if ((a.category || 'other') !== (b.category || 'other')) continue;
+      if (a.category === 'xma') continue;
+      if (!dimensionsCompatible(a, b)) continue;
+
+      const aTemp = isTempOrOptimisticAttachment(a);
+      const bTemp = isTempOrOptimisticAttachment(b);
+      const aUrl = hasRemoteMediaUrl(a);
+      const bUrl = hasRemoteMediaUrl(b);
+      const aHash = isConfirmedE2eeHashFbid(a);
+      const bHash = isConfirmedE2eeHashFbid(b);
+
+      // Pair 1: Explicit optimistic/temp vs confirmed
+      // Pair 2: Cloud local-only (no https:// URL) vs Cloud server-confirmed (has https:// URL)
+      // Pair 3: E2EE numeric/temp fbid vs E2EE confirmed base64url hash fbid
+      const aIsOptPair =
+        (aTemp && !bTemp) ||
+        (!aUrl && bUrl && b.transportKey !== 'WhatsApp') ||
+        (!aHash && bHash && (aTemp || !aUrl));
+      const bIsOptPair =
+        (bTemp && !aTemp) ||
+        (!bUrl && aUrl && a.transportKey !== 'WhatsApp') ||
+        (!bHash && aHash && (bTemp || !bUrl));
+
+      if (aIsOptPair && !bIsOptPair) {
+        out[j] = mergeAttachmentsPair(b, a);
+        droppedIdx.add(i);
+        break;
+      } else if (bIsOptPair && !aIsOptPair) {
+        out[i] = mergeAttachmentsPair(a, b);
+        droppedIdx.add(j);
+      }
+    }
+  }
+
+  return droppedIdx.size ? out.filter((_, idx) => !droppedIdx.has(idx)) : out;
 }
 
 // Best available remote https:// URL for an attachment when no local IndexedDB blob exists yet

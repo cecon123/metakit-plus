@@ -212,6 +212,7 @@ export function mergeAttachmentRecord(existing, incoming) {
     blobKey: incoming.blobKey || existing?.blobKey || '',
     previewBlobKey: incoming.previewBlobKey || existing?.previewBlobKey || '',
     blobStatus: existing?.blobKey ? 'saved' : (incoming.blobStatus || existing?.blobStatus || 'pending'),
+    fromOptimistic: Boolean(incoming.fromOptimistic ?? existing?.fromOptimistic ?? false),
     savedAt: existing?.savedAt || now,
     updatedAt: now,
   };
@@ -362,6 +363,7 @@ export async function upsertBatch({ messages = [], attachments = [], threads = [
       // Migrate attachments from superseded original messageId to the new unsent/confirmed messageId
       if (supersededOldId && supersededOldId !== merged.messageId) {
         supersededMap.set(supersededOldId, merged.messageId);
+        const migratedFromOpt = !incoming.isUnsent;
         if (attStore) {
           const oldAtts = await reqToPromise(
             attStore.index('messageId').getAll(IDBKeyRange.only(supersededOldId))
@@ -373,6 +375,7 @@ export async function upsertBatch({ messages = [], attachments = [], threads = [
               ...a,
               id: targetAttId,
               messageId: merged.messageId,
+              fromOptimistic: targetExisting ? Boolean(targetExisting.fromOptimistic) : (migratedFromOpt || Boolean(a.fromOptimistic)),
             });
             attStore.put(migrated);
             attStore.delete(a.id);
@@ -801,6 +804,70 @@ export async function getAttachmentsForMessages(messageIds = []) {
   return out;
 }
 
+// --- Fast Blob Content Fingerprinting (eliminates identical duplicate blobs with different blobKeys!) ---
+const blobSigCache = new Map(); // blobKey -> `${size}:${h1}:${h2}`
+
+async function computeBlobSignature(blob) {
+  if (!blob || !blob.size) return '';
+  try {
+    const size = blob.size;
+    const headBuf = new Uint8Array(await blob.slice(0, 4096).arrayBuffer());
+    const tailBuf = size > 4096 ? new Uint8Array(await blob.slice(Math.max(0, size - 4096)).arrayBuffer()) : headBuf;
+    let h1 = 2166136261;
+    for (let i = 0; i < headBuf.length; i++) {
+      h1 ^= headBuf[i];
+      h1 = Math.imul(h1, 16777619) >>> 0;
+    }
+    let h2 = 2166136261;
+    for (let i = 0; i < tailBuf.length; i++) {
+      h2 ^= tailBuf[i];
+      h2 = Math.imul(h2, 16777619) >>> 0;
+    }
+    return `${size}:${h1.toString(16)}:${h2.toString(16)}`;
+  } catch {
+    return blob.size ? `${blob.size}` : '';
+  }
+}
+
+// Run OUTSIDE any active IDB transaction: fingerprints blobs ONLY for messages that still have >=2 blob-backed attachments
+async function deduplicateAttachmentsListWithBlobs(db, attLists) {
+  const keysToInspect = new Set();
+  for (const list of attLists) {
+    if (!Array.isArray(list) || list.length <= 1) continue;
+    const pre = deduplicateAttachments(list);
+    if (pre.length <= 1) continue;
+    const blobKeys = pre.map((a) => a.blobKey).filter(Boolean);
+    if (blobKeys.length >= 2) {
+      for (const k of blobKeys) {
+        if (!blobSigCache.has(k)) keysToInspect.add(k);
+      }
+    }
+  }
+
+  if (keysToInspect.size > 0) {
+    const fetchedBlobs = [];
+    const btx = db.transaction('media_blobs', 'readonly');
+    const bStore = btx.objectStore('media_blobs');
+    for (const k of keysToInspect) {
+      const rec = await reqToPromise(bStore.get(k));
+      if (rec?.blob) fetchedBlobs.push([k, rec.blob]);
+    }
+    await txDone(btx);
+    for (const [k, blob] of fetchedBlobs) {
+      const sig = await computeBlobSignature(blob);
+      if (sig) {
+        blobSigCache.set(k, sig);
+        if (blobSigCache.size > 2000) {
+          const first = blobSigCache.keys().next().value;
+          if (first) blobSigCache.delete(first);
+        }
+      }
+    }
+  }
+
+  return attLists.map((list) => deduplicateAttachments(list, blobSigCache));
+}
+
 // --- Queries for Inline UI, Popup & Vault ---
 
 export async function getMessageWithAttachments(messageId) {
@@ -809,8 +876,8 @@ export async function getMessageWithAttachments(messageId) {
   const msg = await reqToPromise(tx.objectStore('messages').get(messageId));
   if (!msg) return null;
 
-  const atts = deduplicateAttachments(
-    await reqToPromise(tx.objectStore('attachments').index('messageId').getAll(IDBKeyRange.only(messageId)))
+  const rawAtts = await reqToPromise(
+    tx.objectStore('attachments').index('messageId').getAll(IDBKeyRange.only(messageId))
   );
   const sender = msg.senderId
     ? await reqToPromise(tx.objectStore('contacts').get(msg.senderId))
@@ -818,7 +885,9 @@ export async function getMessageWithAttachments(messageId) {
   const thread = msg.threadKey
     ? await reqToPromise(tx.objectStore('threads').get(msg.threadKey))
     : null;
+  await txDone(tx);
 
+  const [atts] = await deduplicateAttachmentsListWithBlobs(db, [rawAtts]);
   return { message: msg, attachments: atts, sender, thread };
 }
 
@@ -829,13 +898,13 @@ export async function getMessagesBatch(messageIds) {
   const attIdx = tx.objectStore('attachments').index('messageId');
   const contactStore = tx.objectStore('contacts');
 
-  const results = {};
+  const rawEntries = [];
   const senderCache = new Map();
 
   for (const id of messageIds) {
     const msg = await reqToPromise(msgStore.get(id));
     if (!msg) continue;
-    const atts = deduplicateAttachments(await reqToPromise(attIdx.getAll(IDBKeyRange.only(id))));
+    const rawAtts = await reqToPromise(attIdx.getAll(IDBKeyRange.only(id)));
     let sender = null;
     if (msg.senderId) {
       if (!senderCache.has(msg.senderId)) {
@@ -843,7 +912,18 @@ export async function getMessagesBatch(messageIds) {
       }
       sender = senderCache.get(msg.senderId);
     }
-    results[id] = { message: msg, attachments: atts, sender };
+    rawEntries.push({ id, msg, rawAtts, sender });
+  }
+  await txDone(tx);
+
+  const dedupedAttLists = await deduplicateAttachmentsListWithBlobs(
+    db,
+    rawEntries.map((e) => e.rawAtts)
+  );
+  const results = {};
+  for (let i = 0; i < rawEntries.length; i++) {
+    const { id, msg, sender } = rawEntries[i];
+    results[id] = { message: msg, attachments: dedupedAttLists[i], sender };
   }
   return results;
 }
@@ -1246,6 +1326,16 @@ export async function queryMessages({
 
   const total = filtered.length;
   const items = filtered.slice(offset, offset + limit);
+  await txDone(tx);
+  if (items.length) {
+    const dedupedLists = await deduplicateAttachmentsListWithBlobs(
+      db,
+      items.map((x) => x.attachments)
+    );
+    for (let i = 0; i < items.length; i++) {
+      items[i].attachments = dedupedLists[i];
+    }
+  }
 
   // Helper to resolve best display name & valid https:// avatar across thread, direct contact, ALL incoming senders & participants
   function resolveThreadIdentity(key, t, otherSenderIds = []) {
@@ -1380,8 +1470,15 @@ export async function getThreadTimeline(
   const rawAll = await reqToPromise(
     msgStore.index('threadKey').getAll(IDBKeyRange.only(threadKey))
   );
+  await txDone(tx);
   const rawMsgs = deduplicateMessages(rawAll, attsByMsg);
   rawMsgs.sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0));
+
+  // Deduplicate attachments per message using exact blob content signatures (eliminates E2EE/Cloud optimistic duplicates!)
+  const dedupedPerMsg = await deduplicateAttachmentsListWithBlobs(
+    db,
+    rawMsgs.map((m) => attsByMsg.get(m.messageId) || [])
+  );
 
   let transportKey = '';
   let platform = threadRow?.platform || 'facebook';
@@ -1396,13 +1493,14 @@ export async function getThreadTimeline(
   const items = [];
   const unsentIndices = [];
 
-  for (const m of rawMsgs) {
+  for (let idx = 0; idx < rawMsgs.length; idx++) {
+    const m = rawMsgs[idx];
     if (m.transportKey && !transportKey) transportKey = m.transportKey;
     if (m.platform && platform === 'facebook' && m.platform !== 'facebook') platform = m.platform;
     if (!m.isOutgoing && m.senderId && m.senderId !== '0' && !isSystemNoticeText(m.text)) {
       otherSenderIds.add(m.senderId);
     }
-    const atts = deduplicateAttachments(attsByMsg.get(m.messageId) || []);
+    const atts = dedupedPerMsg[idx];
     const isRecoveredUnsent = Boolean(m.isUnsent && hasRecoveredContent(m, atts));
     if (isRecoveredUnsent) totalUnsentCount++;
 

@@ -429,4 +429,38 @@ assert.ok(dbSrc.includes('const targetExisting = await reqToPromise(attStore.get
 assert.ok(dbSrc.includes('r.originalMessageId === targetMsgId'), 'Cross-batch late attachments must redirect to superseding messageId');
 assert.ok(htmlSrc.includes('deduplicateAttachments(attachments)'), 'HTML export must deduplicate attachments');
 
+// 25. Exact screenshot bug: duplicate E2EE/Cloud image & video on the SAME message (different blobKey, empty filename, no URL or re-encoded size)
+// (a) E2EE image with empty filename & empty URL, different blobKey/fbid, same filesize
+const dupE2eePhoto = deduplicateAttachments([
+  { attachmentFbid: '7511410559175220058', category: 'image', transportKey: 'WhatsApp', blobKey: 'att:7511410559175220058', filename: '', filesize: 198369, previewWidth: 1920, previewHeight: 1080 },
+  { attachmentFbid: 'VtcRKUbQz5_YGP-rSw7dxGXaVXFbHQ6MKVCtq5BWkWA', category: 'image', transportKey: 'WhatsApp', blobKey: 'att:VtcRKUbQz5', filename: '', filesize: 198369, previewWidth: 1920, previewHeight: 1080 },
+]);
+assert.equal(dupE2eePhoto.length, 1, 'E2EE optimistic + confirmed image with empty filename must collapse to 1');
+
+// (b) Cloud re-encoded photo/video where optimistic has no remote URL & different filesize from confirmed CDN copy
+const dupCloudReencoded = deduplicateAttachments([
+  { attachmentFbid: 'opt_1', category: 'video', transportKey: 'FBBroker', blobKey: 'att:opt_1', playableUrl: '', filesize: 1200000, previewWidth: 480, previewHeight: 853, fromOptimistic: true },
+  { attachmentFbid: '29398035876519992', category: 'video', transportKey: 'FBBroker', blobKey: 'att:29398035876519992', playableUrl: 'https://video.xx.fbcdn.net/v/clip.mp4', filesize: 1019644, previewWidth: 480, previewHeight: 853 },
+]);
+assert.equal(dupCloudReencoded.length, 1, 'Cloud optimistic local-only video + confirmed CDN video must collapse to 1');
+assert.equal(dupCloudReencoded[0].attachmentFbid, '29398035876519992');
+
+// (c) Identical binary blob signature catches duplicates even when filesize/filename/URL are all missing
+const sigMap = new Map([
+  ['att:k1', '88421:deadbeef:cafebabe'],
+  ['att:k2', '88421:deadbeef:cafebabe'],
+]);
+const dupByBlobSig = deduplicateAttachments([
+  { attachmentFbid: 'f1', category: 'image', blobKey: 'att:k1', filename: '', filesize: 0 },
+  { attachmentFbid: 'f2', category: 'image', blobKey: 'att:k2', filename: '', filesize: 0 },
+], sigMap);
+assert.equal(dupByBlobSig.length, 1, 'Identical blob content signature must collapse to 1');
+
+// (d) Two genuinely DIFFERENT photos in a 2-photo album message must NOT be collapsed!
+const twoRealPhotos = deduplicateAttachments([
+  { attachmentFbid: '1001', category: 'image', transportKey: 'FBBroker', blobKey: 'att:1001', playableUrl: 'https://scontent.xx.fbcdn.net/v/aaa111111111_n.jpg', filesize: 67438, previewWidth: 480, previewHeight: 853 },
+  { attachmentFbid: '1002', category: 'image', transportKey: 'FBBroker', blobKey: 'att:1002', playableUrl: 'https://scontent.xx.fbcdn.net/v/bbb222222222_n.jpg', filesize: 93885, previewWidth: 480, previewHeight: 853 },
+], new Map([['att:1001', '67438:1111:2222'], ['att:1002', '93885:3333:4444']]));
+assert.equal(twoRealPhotos.length, 2, 'Two distinct photos in an album must both be preserved');
+
 console.log('ALL SELF-CHECKS PASSED ✓');
