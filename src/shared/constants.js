@@ -178,8 +178,70 @@ export function isRenderableAttachment(att) {
   return true;
 }
 
-// Collapse duplicate XMA link-preview children from ReStore's `attachment_items` (`<parentFbid>_item_0`)
-// when the parent attachment already represents the same card (keeps genuinely distinct multi-slide items!).
+function extractMediaUrlToken(u) {
+  if (typeof u !== 'string' || !/^https?:\/\//i.test(u)) return '';
+  try {
+    const parsed = new URL(u);
+    const seg = parsed.pathname.split('/').filter(Boolean).pop() || '';
+    if (seg.length >= 10) return seg.toLowerCase();
+    // Handle Facebook external proxy URLs like /emg1/v/t13/...?...&url=https%3A%2F%2F...
+    const inner = parsed.searchParams.get('url');
+    if (inner && inner.length >= 12) return inner.trim().toLowerCase();
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+function normalizeXmaUrl(u) {
+  if (typeof u !== 'string' || !u.trim()) return '';
+  let cur = u.trim();
+  try {
+    const parsed = new URL(cur);
+    if (/^(?:l|lm)\.facebook\.com$|^l\.instagram\.com$/i.test(parsed.hostname)) {
+      const unwrapped = parsed.searchParams.get('u');
+      if (unwrapped && /^https?:\/\//i.test(unwrapped)) cur = unwrapped.trim();
+    }
+  } catch {}
+  return cur.replace(/\/+$/, '').toLowerCase();
+}
+
+function attachmentRichnessScore(x) {
+  return (
+    (x.blobKey ? 8 : 0) +
+    (x.previewBlobKey ? 4 : 0) +
+    (x.actionUrl ? 4 : 0) +
+    (x.playableUrl ? 3 : 0) +
+    (x.subtitleText ? 2 : 0) +
+    (x.previewUrl || x.imageUrl ? 2 : 0) +
+    (x.filesize > 0 ? 1 : 0) +
+    (x.descriptionText ? 1 : 0)
+  );
+}
+
+function mergeAttachmentsPair(winner, loser) {
+  return {
+    ...winner,
+    blobKey: winner.blobKey || loser.blobKey || '',
+    previewBlobKey: winner.previewBlobKey || loser.previewBlobKey || '',
+    playableUrl: winner.playableUrl || loser.playableUrl || '',
+    playableUrlFallback: winner.playableUrlFallback || loser.playableUrlFallback || '',
+    previewUrl: winner.previewUrl || loser.previewUrl || '',
+    previewUrlFallback: winner.previewUrlFallback || loser.previewUrlFallback || '',
+    imageUrl: winner.imageUrl || loser.imageUrl || '',
+    actionUrl: winner.actionUrl || loser.actionUrl || '',
+    titleText: winner.titleText || loser.titleText || '',
+    subtitleText: winner.subtitleText || loser.subtitleText || '',
+    descriptionText: winner.descriptionText || loser.descriptionText || '',
+    filename: winner.filename || loser.filename || '',
+    filesize: Number(winner.filesize) || Number(loser.filesize) || 0,
+  };
+}
+
+// Collapse duplicate attachments within the same message:
+// 1. ReStore `attachment_items` (`<parentFbid>_item_N`) duplicates of parent `<parentFbid>`
+// 2. Identical blobKey / previewBlobKey / CDN filename token / (category + filename + filesize)
+// 3. Duplicate XMA link cards sharing the same title or normalized actionUrl (incl. l.facebook.com shims)
 export function deduplicateAttachments(atts = []) {
   const list = Array.isArray(atts) ? atts.filter(isRenderableAttachment) : [];
   if (list.length <= 1) return list;
@@ -190,41 +252,77 @@ export function deduplicateAttachments(atts = []) {
   }
 
   const out = [];
-  const seenXmaTitles = new Map(); // normalized title -> index in out
+  const seenKeys = new Map(); // dedupKey -> index in out
+
+  const keysFor = (a) => {
+    const keys = [];
+    if (a.blobKey) keys.push(`blob:${a.blobKey}`);
+    if (a.previewBlobKey && !a.blobKey) {
+      keys.push(`pblob:${a.category === 'xma' ? 'xma' : 'media'}:${a.previewBlobKey}`);
+    }
+    const toks = new Set(
+      [
+        extractMediaUrlToken(a.playableUrl),
+        extractMediaUrlToken(a.previewUrl),
+        extractMediaUrlToken(a.imageUrl),
+      ].filter(Boolean)
+    );
+    for (const tok of toks) {
+      keys.push(`tok:${a.category || 'other'}:${tok}`);
+      if (tok.length >= 14) keys.push(`tok_any:${tok}`);
+    }
+    if (a.filename && a.filesize > 0) {
+      keys.push(`file:${a.category || 'other'}:${a.filename.toLowerCase()}:${a.filesize}`);
+    }
+    if (a.category === 'xma') {
+      if (a.titleText) keys.push(`xma_title:${a.titleText.trim().toLowerCase()}`);
+      const normUrl = normalizeXmaUrl(a.actionUrl);
+      if (normUrl) keys.push(`xma_url:${normUrl}`);
+    }
+    return keys;
+  };
+
   for (const a of list) {
     const fbid = String(a.attachmentFbid || '');
     const itemMatch = /^(.+)_item_(\d+)$/.exec(fbid);
     if (itemMatch) {
       const parent = byFbid.get(itemMatch[1]);
-      if (parent && (a.category === 'xma' || parent.category === 'xma')) {
+      if (parent) {
         const sameTitle =
           (a.titleText || '').trim().toLowerCase() === (parent.titleText || '').trim().toLowerCase();
-        const noExtraMedia = !a.playableUrl && (!a.actionUrl || a.actionUrl === parent.actionUrl);
-        if (sameTitle || (itemMatch[2] === '0' && noExtraMedia && !a.titleText)) {
+        const aTok = extractMediaUrlToken(a.playableUrl || a.previewUrl || a.imageUrl);
+        const pTok = extractMediaUrlToken(parent.playableUrl || parent.previewUrl || parent.imageUrl);
+        const sameMedia = Boolean(aTok && pTok && aTok === pTok);
+        const noExtraMedia = !a.playableUrl && (!a.actionUrl || normalizeXmaUrl(a.actionUrl) === normalizeXmaUrl(parent.actionUrl));
+        if (sameMedia || (a.category === 'xma' && sameTitle) || (itemMatch[2] === '0' && noExtraMedia && !a.titleText)) {
           continue;
         }
       }
     }
 
-    if (a.category === 'xma' && a.titleText) {
-      const key = `${a.titleText.trim().toLowerCase()}`;
-      if (seenXmaTitles.has(key)) {
-        const prevIdx = seenXmaTitles.get(key);
-        const prev = out[prevIdx];
-        const score = (x) =>
-          (x.actionUrl ? 4 : 0) +
-          (x.subtitleText ? 2 : 0) +
-          (x.blobKey || x.previewBlobKey ? 2 : 0) +
-          (x.descriptionText ? 1 : 0);
-        if (score(a) > score(prev)) {
-          out[prevIdx] = a;
-        }
-        continue;
+    const keys = keysFor(a);
+    let existingIdx = -1;
+    for (const k of keys) {
+      if (seenKeys.has(k)) {
+        existingIdx = seenKeys.get(k);
+        break;
       }
-      seenXmaTitles.set(key, out.length);
     }
 
+    if (existingIdx !== -1) {
+      const prev = out[existingIdx];
+      const merged =
+        attachmentRichnessScore(a) > attachmentRichnessScore(prev)
+          ? mergeAttachmentsPair(a, prev)
+          : mergeAttachmentsPair(prev, a);
+      out[existingIdx] = merged;
+      for (const k of keys) seenKeys.set(k, existingIdx);
+      continue;
+    }
+
+    const idx = out.length;
     out.push(a);
+    for (const k of keys) seenKeys.set(k, idx);
   }
   return out;
 }

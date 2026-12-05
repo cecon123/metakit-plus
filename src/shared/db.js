@@ -232,6 +232,7 @@ export async function upsertBatch({ messages = [], attachments = [], threads = [
   const tx = db.transaction(stores, 'readwrite');
   const newlyUnsentIds = [];
   const savedAttachments = [];
+  const supersededMap = new Map(); // oldMessageId -> canonicalMessageId within this batch
 
   if (messages.length) {
     const msgStore = tx.objectStore('messages');
@@ -243,9 +244,29 @@ export async function upsertBatch({ messages = [], attachments = [], threads = [
     );
     const now = Date.now();
 
+    // Cache thread messages per threadKey within this batch to avoid redundant IDB scans
+    const threadRowsCache = new Map();
+    const getThreadRows = async (tk) => {
+      if (!tk) return [];
+      if (!threadRowsCache.has(tk)) {
+        const rows = await reqToPromise(msgStore.index('threadKey').getAll(IDBKeyRange.only(tk)));
+        threadRowsCache.set(tk, rows);
+      }
+      return threadRowsCache.get(tk);
+    };
+
     for (const incoming of messages) {
       if (!incoming?.messageId) continue;
       let existing = await reqToPromise(msgStore.get(incoming.messageId));
+
+      // Guard: NEVER re-insert an old messageId that was already superseded by a newer unsent/confirmed record!
+      if (!existing && incoming.threadKey) {
+        const tRows = await getThreadRows(incoming.threadKey);
+        const alreadySuperseded = tRows.some(
+          (r) => r.messageId !== incoming.messageId && r.originalMessageId === incoming.messageId
+        );
+        if (alreadySuperseded) continue;
+      }
 
       // E2EE (WhatsApp) unsend creates a BRAND NEW messageId with the same (threadKey, timestampMs, senderId)!
       // Correlate back to the original message record (via originalMessageId from live delete->add, OR exact timestamp match for offline unsend).
@@ -256,7 +277,7 @@ export async function upsertBatch({ messages = [], attachments = [], threads = [
           orig = await reqToPromise(msgStore.get(incoming.originalMessageId));
         }
         if (!orig && incoming.threadKey && incoming.timestampMs) {
-          // Offline E2EE unsend fallback: ONLY exact timestamp match, and NEVER steal a message still alive in ReStore!
+          // Offline E2EE unsend fallback: exact timestamp match, never stealing a message still alive in this batch
           const candidates = await reqToPromise(
             threadTimeIdx.getAll(IDBKeyRange.only([incoming.threadKey, Number(incoming.timestampMs)]))
           );
@@ -265,7 +286,7 @@ export async function upsertBatch({ messages = [], attachments = [], threads = [
               c.messageId !== incoming.messageId &&
               !c.isUnsent &&
               !aliveInBatch.has(c.messageId) &&
-              now - (c.lastSeenAliveAt || 0) > 10_000 &&
+              now - (c.lastSeenAliveAt || 0) > 1_500 &&
               (!incoming.senderId || !c.senderId || c.senderId === incoming.senderId) &&
               (c.text || c.stickerId || c.hasAttachments)
           );
@@ -285,25 +306,31 @@ export async function upsertBatch({ messages = [], attachments = [], threads = [
         }
       }
 
-      // Replace stale optimistic message (same offlineThreadingId — whether messageId === offlineThreadingId or IG client temp id!)
-      if (!supersededOldId && !incoming.isUnsent && incoming.offlineThreadingId) {
-        let optRow =
-          incoming.messageId !== incoming.offlineThreadingId
-            ? await reqToPromise(msgStore.get(incoming.offlineThreadingId))
-            : null;
-        if (!optRow && incoming.threadKey) {
-          const threadRows = await reqToPromise(
-            msgStore.index('threadKey').getAll(IDBKeyRange.only(incoming.threadKey))
-          );
-          optRow = threadRows.find(
-            (r) => r.messageId !== incoming.messageId && r.offlineThreadingId === incoming.offlineThreadingId
-          ) || null;
+      // Replace stale optimistic message (same offlineThreadingId OR E2EE `<jid>@msgr.<digits>` <-> `<digits>`)
+      if (!supersededOldId && !incoming.isUnsent) {
+        let optRow = null;
+        if (incoming.offlineThreadingId && incoming.messageId !== incoming.offlineThreadingId) {
+          optRow = await reqToPromise(msgStore.get(incoming.offlineThreadingId));
+        }
+        const incSuffix = extractCanonicalMsgSuffix(incoming.messageId);
+        if (!optRow && incoming.threadKey && (incoming.offlineThreadingId || incSuffix)) {
+          const threadRows = await getThreadRows(incoming.threadKey);
+          optRow =
+            threadRows.find(
+              (r) =>
+                r.messageId !== incoming.messageId &&
+                ((incoming.offlineThreadingId && r.offlineThreadingId === incoming.offlineThreadingId) ||
+                  (incSuffix &&
+                    String(incoming.messageId).includes('@msgr.') &&
+                    r.messageId === incSuffix))
+            ) || null;
         }
         if (optRow && optRow.messageId !== incoming.messageId) {
           if (!existing) {
             existing = {
               ...optRow,
               messageId: incoming.messageId,
+              originalMessageId: optRow.messageId,
               isUnsent: 0,
               unsentTimestampMs: 0,
             };
@@ -314,10 +341,17 @@ export async function upsertBatch({ messages = [], attachments = [], threads = [
 
       const { merged, newlyUnsent } = mergeMessageRecord(existing, incoming);
       msgStore.put(merged);
+      if (incoming.threadKey && threadRowsCache.has(incoming.threadKey)) {
+        const list = threadRowsCache.get(incoming.threadKey);
+        const idx = list.findIndex((r) => r.messageId === merged.messageId);
+        if (idx >= 0) list[idx] = merged;
+        else list.push(merged);
+      }
       if (newlyUnsent) newlyUnsentIds.push(merged.messageId);
 
-      // Migrate attachments from superseded original messageId to the new unsent messageId
+      // Migrate attachments from superseded original messageId to the new unsent/confirmed messageId
       if (supersededOldId && supersededOldId !== merged.messageId) {
+        supersededMap.set(supersededOldId, merged.messageId);
         if (attStore) {
           const oldAtts = await reqToPromise(
             attStore.index('messageId').getAll(IDBKeyRange.only(supersededOldId))
@@ -339,6 +373,11 @@ export async function upsertBatch({ messages = [], attachments = [], threads = [
           }
         }
         msgStore.delete(supersededOldId);
+        if (incoming.threadKey && threadRowsCache.has(incoming.threadKey)) {
+          const list = threadRowsCache.get(incoming.threadKey);
+          const delIdx = list.findIndex((r) => r.messageId === supersededOldId);
+          if (delIdx >= 0) list.splice(delIdx, 1);
+        }
       }
     }
   }
@@ -346,8 +385,10 @@ export async function upsertBatch({ messages = [], attachments = [], threads = [
   if (attachments.length) {
     const attStore = tx.objectStore('attachments');
     const msgStore = tx.objectStore('messages');
-    for (const incoming of attachments) {
-      if (!incoming?.messageId || !incoming?.attachmentFbid) continue;
+    for (const rawIncoming of attachments) {
+      if (!rawIncoming?.messageId || !rawIncoming?.attachmentFbid) continue;
+      const targetMsgId = supersededMap.get(rawIncoming.messageId) || rawIncoming.messageId;
+      const incoming = targetMsgId === rawIncoming.messageId ? rawIncoming : { ...rawIncoming, messageId: targetMsgId };
       const id = `${incoming.messageId}::${incoming.attachmentFbid}`;
       const existing = await reqToPromise(attStore.get(id));
       const merged = mergeAttachmentRecord(existing, incoming);
@@ -759,63 +800,276 @@ export function hasRecoveredContent(msg, atts = null) {
   return Boolean(msg.hasAttachments);
 }
 
-// Collapse stale optimistic duplicates (same offlineThreadingId, or legacy IG optimistic send-echoes)
-export function deduplicateMessages(rows) {
+// Extract numeric E2EE suffix (`61595101945268@msgr.7511410559175220058` -> `7511410559175220058`, or pure digits)
+function extractCanonicalMsgSuffix(id) {
+  const s = String(id || '');
+  const m = /@msgr\.(\d{10,})$/.exec(s);
+  if (m) return m[1];
+  if (/^\d{10,}$/.test(s)) return s;
+  return '';
+}
+
+function isOptimisticMessageId(m) {
+  const id = String(m?.messageId || '');
+  if (!id) return false;
+  if (id.startsWith('client:')) return true;
+  if (m.offlineThreadingId && id === String(m.offlineThreadingId)) return true;
+  if (/^\d{10,}$/.test(id) && m.transportKey === 'WhatsApp') return true;
+  return false;
+}
+
+function messageCanonicalRank(m) {
+  let rank = 0;
+  if (!isOptimisticMessageId(m)) rank += 100;
+  if (String(m.messageId || '').includes('@msgr.') || String(m.messageId || '').startsWith('mid.$')) rank += 40;
+  if (m.text && m.text.trim()) rank += 20;
+  if (m.hasAttachments) rank += 10;
+  if (!m.isUnsent) rank += 5;
+  return rank;
+}
+
+// Collapse ALL classes of duplicate messages (at read time so existing DB duplicates vanish immediately!):
+// 1. Superseded originalMessageId rows that were re-inserted by a stale scan
+// 2. Same (threadKey, offlineThreadingId) optimistic + confirmed pairs
+// 3. Same (threadKey, E2EE numeric suffix) (`<jid>@msgr.<digits>` + `<digits>`)
+// 4. Unlinked E2EE tombstones sitting at the exact same timestamp as their original message
+// 5. Optimistic send-echoes (Facebook & Instagram, both alive+alive and alive+false-unsent)
+export function deduplicateMessages(rows, attsByMsg = null) {
   if (!Array.isArray(rows) || rows.length <= 1) return rows || [];
-  // 1. Pick canonical row per offlineThreadingId
-  const bestByOtid = new Map();
+
+  const absorbInto = (winner, loser) => {
+    if (!winner || !loser || winner === loser) return winner;
+    const merged = { ...winner };
+    if ((!merged.text || !merged.text.trim()) && loser.text) merged.text = loser.text;
+    if (!merged.stickerId && loser.stickerId) merged.stickerId = loser.stickerId;
+    if (!merged.hasAttachments && loser.hasAttachments) merged.hasAttachments = true;
+    if (attsByMsg && loser.messageId && winner.messageId) {
+      const lAtts = attsByMsg.get(loser.messageId);
+      if (lAtts?.length) {
+        const wAtts = attsByMsg.get(winner.messageId) || [];
+        attsByMsg.set(winner.messageId, deduplicateAttachments([...wAtts, ...lAtts]));
+        merged.hasAttachments = true;
+      }
+    }
+    return merged;
+  };
+
+  // Pass 0: drop rows already explicitly superseded by another row's `originalMessageId`,
+  // absorbing any content/attachments they still carry into the superseding row first.
+  const supersededBy = new Map(); // oldId -> superseding row
   for (const m of rows) {
-    if (!m?.offlineThreadingId) continue;
+    if (m?.originalMessageId && m.originalMessageId !== m.messageId) {
+      supersededBy.set(m.originalMessageId, m);
+    }
+  }
+  const pass0Overrides = new Map();
+  for (const m of rows) {
+    if (!m?.messageId) continue;
+    const winner = supersededBy.get(m.messageId);
+    if (winner) {
+      const currentWinner = pass0Overrides.get(winner.messageId) || winner;
+      pass0Overrides.set(winner.messageId, absorbInto(currentWinner, m));
+    }
+  }
+  let cur = rows
+    .filter((m) => m && m.messageId && !supersededBy.has(m.messageId))
+    .map((m) => pass0Overrides.get(m.messageId) || m);
+
+  // Pass 1: canonical row per (threadKey, offlineThreadingId)
+  const byOtid = new Map();
+  const dropped = new Set();
+  const overrides = new Map();
+  for (const m of cur) {
+    if (!m.offlineThreadingId) continue;
     const key = `${m.threadKey || ''}::${m.offlineThreadingId}`;
-    const prev = bestByOtid.get(key);
+    const prev = byOtid.get(key);
     if (!prev) {
-      bestByOtid.set(key, m);
+      byOtid.set(key, m);
       continue;
     }
-    const prevConfirmed = prev.messageId !== prev.offlineThreadingId && !prev.isUnsent;
-    const curConfirmed = m.messageId !== m.offlineThreadingId && !m.isUnsent;
-    if (curConfirmed && !prevConfirmed) {
-      bestByOtid.set(key, m);
-    } else if (curConfirmed === prevConfirmed) {
-      if (m.messageId !== m.offlineThreadingId && prev.messageId === prev.offlineThreadingId) {
-        bestByOtid.set(key, m);
-      } else if ((m.updatedAt || 0) > (prev.updatedAt || 0)) {
-        bestByOtid.set(key, m);
+    const prevRank = messageCanonicalRank(prev);
+    const curRank = messageCanonicalRank(m);
+    const winNew = curRank > prevRank || (curRank === prevRank && (m.updatedAt || 0) > (prev.updatedAt || 0));
+    if (winNew) {
+      const merged = absorbInto(m, prev);
+      byOtid.set(key, merged);
+      overrides.set(m.messageId, merged);
+      dropped.add(prev.messageId);
+    } else {
+      const merged = absorbInto(prev, m);
+      byOtid.set(key, merged);
+      overrides.set(prev.messageId, merged);
+      dropped.add(m.messageId);
+    }
+  }
+  cur = cur.filter((m) => !dropped.has(m.messageId)).map((m) => overrides.get(m.messageId) || m);
+
+  // Pass 2: E2EE canonical suffix dedup (`<jid>@msgr.<digits>` <-> `<digits>`)
+  const bySuffix = new Map();
+  dropped.clear();
+  overrides.clear();
+  for (const m of cur) {
+    const suf = extractCanonicalMsgSuffix(m.messageId);
+    if (!suf) continue;
+    const key = `${m.threadKey || ''}::${suf}`;
+    const prev = bySuffix.get(key);
+    if (!prev) {
+      bySuffix.set(key, m);
+      continue;
+    }
+    const prevFull = String(prev.messageId).includes('@msgr.');
+    const curFull = String(m.messageId).includes('@msgr.');
+    if (prevFull === curFull) continue; // Only merge `<jid>@msgr.<digits>` with `<digits>`
+    const winner = curFull ? m : prev;
+    const loser = curFull ? prev : m;
+    const merged = absorbInto(winner, loser);
+    bySuffix.set(key, merged);
+    overrides.set(winner.messageId, merged);
+    dropped.add(loser.messageId);
+  }
+  cur = cur.filter((m) => !dropped.has(m.messageId)).map((m) => overrides.get(m.messageId) || m);
+
+  // Pass 3: Collapse unlinked E2EE tombstones & outgoing optimistic send-echo twins (FB & IG)
+  const byThread = new Map();
+  for (const m of cur) {
+    const tk = m.threadKey || '';
+    if (!byThread.has(tk)) byThread.set(tk, []);
+    byThread.get(tk).push(m);
+  }
+
+  dropped.clear();
+  overrides.clear();
+  for (const list of byThread.values()) {
+    if (list.length <= 1) continue;
+    list.sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0));
+
+    for (let i = 0; i < list.length; i++) {
+      const a = overrides.get(list[i].messageId) || list[i];
+      if (dropped.has(a.messageId)) continue;
+
+      for (let j = i + 1; j < list.length; j++) {
+        const b = overrides.get(list[j].messageId) || list[j];
+        if (dropped.has(b.messageId)) continue;
+        const dt = Math.abs((b.timestampMs || 0) - (a.timestampMs || 0));
+        if (dt > 120_000) break;
+
+        const sameSender =
+          (a.senderId && b.senderId && a.senderId === b.senderId) ||
+          (Boolean(a.isOutgoing) && Boolean(b.isOutgoing));
+        if (!sameSender) continue;
+
+        const aText = String(a.text || '').trim();
+        const bText = String(b.text || '').trim();
+        const sameText = Boolean(aText && bText && aText === bText);
+
+        // Also match media-only duplicate messages (photos, videos, stickers, files, XMA cards) when text is empty
+        let sameMedia = false;
+        if (!aText && !bText) {
+          if (a.stickerId && b.stickerId && String(a.stickerId) === String(b.stickerId)) {
+            sameMedia = true;
+          } else if (attsByMsg) {
+            const aAtts = attsByMsg.get(a.messageId);
+            const bAtts = attsByMsg.get(b.messageId);
+            if (aAtts?.length && bAtts?.length) {
+              const sigs = new Set();
+              const addSigs = (arr, outSet) => {
+                for (const att of arr) {
+                  if (att.blobKey) outSet.add(`b:${att.blobKey}`);
+                  if (att.previewBlobKey) outSet.add(`pb:${att.previewBlobKey}`);
+                  if (att.filename && att.filesize > 0) {
+                    outSet.add(`f:${att.category || ''}:${att.filename.toLowerCase()}:${att.filesize}`);
+                  }
+                  if (att.titleText) outSet.add(`t:${att.titleText.trim().toLowerCase()}`);
+                  for (const u of [att.playableUrl, att.previewUrl, att.imageUrl]) {
+                    if (typeof u === 'string' && /^https?:\/\//i.test(u)) {
+                      try {
+                        const seg = new URL(u).pathname.split('/').filter(Boolean).pop() || '';
+                        if (seg.length >= 10) outSet.add(`u:${seg.toLowerCase()}`);
+                      } catch {}
+                    }
+                  }
+                }
+              };
+              addSigs(aAtts, sigs);
+              if (sigs.size > 0) {
+                const bSigs = new Set();
+                addSigs(bAtts, bSigs);
+                for (const s of bSigs) {
+                  if (sigs.has(s)) {
+                    sameMedia = true;
+                    break;
+                  }
+                }
+              }
+            }
+          }
+        }
+        const sameContent = sameText || sameMedia;
+
+        // Case A: Unlinked E2EE tombstone right beside its original message (same sender, <= 2.5s, one unsent & one alive)
+        if (dt <= 2500 && Boolean(a.isUnsent) !== Boolean(b.isUnsent)) {
+          const unsentRow = a.isUnsent ? a : b;
+          const aliveRow = a.isUnsent ? b : a;
+          const unsentHasNoContent = !unsentRow.text && !unsentRow.hasAttachments && !unsentRow.stickerId;
+          // If it's an IG outgoing false-unsent echo (unsent within 2m of send while confirmed alive twin exists), keep aliveRow
+          const isIgFalseUnsentEcho =
+            unsentRow.platform === 'instagram' &&
+            unsentRow.isOutgoing &&
+            sameContent &&
+            Math.abs((unsentRow.unsentTimestampMs || unsentRow.timestampMs || 0) - (unsentRow.timestampMs || 0)) <= 120_000;
+          if (isIgFalseUnsentEcho) {
+            dropped.add(unsentRow.messageId);
+            continue;
+          }
+          // Otherwise if E2EE tombstone has no content or exact same content at same timestamp -> merge into unsentRow
+          if (unsentHasNoContent || (dt <= 500 && sameContent && !isOptimisticMessageId(unsentRow))) {
+            const merged = absorbInto({ ...unsentRow, isUnsent: 1 }, aliveRow);
+            overrides.set(unsentRow.messageId, merged);
+            dropped.add(aliveRow.messageId);
+            if (aliveRow === a) break;
+            continue;
+          }
+        }
+
+        // Case B: Legacy IG outgoing false-unsent echo up to 120s apart
+        if (
+          sameContent &&
+          a.platform === 'instagram' &&
+          a.isOutgoing &&
+          b.isOutgoing &&
+          Boolean(a.isUnsent) !== Boolean(b.isUnsent)
+        ) {
+          const unsentRow = a.isUnsent ? a : b;
+          if (Math.abs((unsentRow.unsentTimestampMs || unsentRow.timestampMs || 0) - (unsentRow.timestampMs || 0)) <= 120_000) {
+            dropped.add(unsentRow.messageId);
+            if (unsentRow === a) break;
+            continue;
+          }
+        }
+
+        // Case C: Duplicate alive/optimistic send twins (same text/media within 5s when one is optimistic, OR identical timestamp <= 500ms)
+        if (sameContent && Boolean(a.isUnsent) === Boolean(b.isUnsent)) {
+          const oneOptimistic = isOptimisticMessageId(a) || isOptimisticMessageId(b);
+          if ((oneOptimistic && dt <= 5000) || dt <= 500) {
+            const winB = messageCanonicalRank(b) > messageCanonicalRank(a);
+            const winner = winB ? b : a;
+            const loser = winB ? a : b;
+            const merged = absorbInto(winner, loser);
+            overrides.set(winner.messageId, merged);
+            dropped.add(loser.messageId);
+            if (loser === a) break;
+          }
+        }
       }
     }
   }
 
-  // 2. Collect alive outgoing IG messages to drop legacy false-unsent optimistic echoes
-  const aliveIgOut = rows.filter(
-    (m) => m && m.platform === 'instagram' && m.isOutgoing && !m.isUnsent && m.text
-  );
-
-  return rows.filter((m) => {
-    if (!m) return false;
-    if (m.offlineThreadingId) {
-      const winner = bestByOtid.get(`${m.threadKey || ''}::${m.offlineThreadingId}`);
-      if (winner && winner.messageId !== m.messageId) return false;
-    }
-    if (m.platform === 'instagram' && m.isUnsent && m.isOutgoing && m.text) {
-      const hasAliveTwin = aliveIgOut.some(
-        (a) =>
-          a.messageId !== m.messageId &&
-          a.threadKey === m.threadKey &&
-          a.text === m.text &&
-          Math.abs((a.timestampMs || 0) - (m.timestampMs || 0)) <= 120_000
-      );
-      if (hasAliveTwin && Math.abs((m.unsentTimestampMs || m.timestampMs || 0) - (m.timestampMs || 0)) <= 120_000) {
-        return false;
-      }
-    }
-    return true;
-  });
+  return cur.filter((m) => !dropped.has(m.messageId)).map((m) => overrides.get(m.messageId) || m);
 }
 
 export async function getStats() {
   const db = await openDB();
   const tx = db.transaction(['messages', 'attachments', 'media_blobs', 'threads'], 'readonly');
-  const allMsgs = deduplicateMessages(await reqToPromise(tx.objectStore('messages').getAll()));
   const allAtts = await reqToPromise(tx.objectStore('attachments').getAll());
   const attsByMsg = new Map();
   for (const a of allAtts) {
@@ -826,6 +1080,7 @@ export async function getStats() {
     }
     list.push(a);
   }
+  const allMsgs = deduplicateMessages(await reqToPromise(tx.objectStore('messages').getAll()), attsByMsg);
   const totalMessages = allMsgs.length;
   const unsentCount = allMsgs.filter(
     (m) => m.isUnsent && hasRecoveredContent(m, attsByMsg.get(m.messageId) || [])
@@ -871,9 +1126,21 @@ export async function queryMessages({
   const contactsMap = new Map(contactsArr.map((c) => [c.id, c]));
   const threadsMap = new Map(threadsArr.map((t) => [t.threadKey, t]));
 
-  // Load matching messages sorted newest first (deduplicated against optimistic/IG echoes)
+  // Group attachments by messageId FIRST so message deduplication preserves merged attachments
+  const allAtts = await reqToPromise(attStore.getAll());
+  const attsByMsg = new Map();
+  for (const a of allAtts) {
+    let list = attsByMsg.get(a.messageId);
+    if (!list) {
+      list = [];
+      attsByMsg.set(a.messageId, list);
+    }
+    list.push(a);
+  }
+
+  // Load matching messages sorted newest first (deduplicated against optimistic/E2EE/IG echoes)
   const allMsgsRaw = await reqToPromise(msgStore.getAll());
-  const allMsgsClean = deduplicateMessages(allMsgsRaw);
+  const allMsgsClean = deduplicateMessages(allMsgsRaw, attsByMsg);
   let rows;
   if (onlyUnsent) {
     rows = allMsgsClean.filter((m) => m.isUnsent);
@@ -884,18 +1151,6 @@ export async function queryMessages({
   } else {
     rows = [...allMsgsClean];
     rows.sort((a, b) => b.timestampMs - a.timestampMs);
-  }
-
-  // Group attachments by messageId in a single pass
-  const allAtts = await reqToPromise(attStore.getAll());
-  const attsByMsg = new Map();
-  for (const a of allAtts) {
-    let list = attsByMsg.get(a.messageId);
-    if (!list) {
-      list = [];
-      attsByMsg.set(a.messageId, list);
-    }
-    list.push(a);
   }
 
   const q = (search || '').trim().toLowerCase();
@@ -1051,12 +1306,6 @@ export async function getThreadTimeline(
   const contactsMap = new Map(contactsArr.map((c) => [c.id, c]));
   const threadRow = await reqToPromise(tx.objectStore('threads').get(threadKey));
 
-  const rawAll = await reqToPromise(
-    msgStore.index('threadKey').getAll(IDBKeyRange.only(threadKey))
-  );
-  const rawMsgs = deduplicateMessages(rawAll);
-  rawMsgs.sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0));
-
   const threadAtts = await reqToPromise(
     attStore.index('threadKey').getAll(IDBKeyRange.only(threadKey))
   );
@@ -1069,6 +1318,12 @@ export async function getThreadTimeline(
     }
     list.push(a);
   }
+
+  const rawAll = await reqToPromise(
+    msgStore.index('threadKey').getAll(IDBKeyRange.only(threadKey))
+  );
+  const rawMsgs = deduplicateMessages(rawAll, attsByMsg);
+  rawMsgs.sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0));
 
   let transportKey = '';
   let platform = threadRow?.platform || 'facebook';

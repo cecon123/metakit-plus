@@ -1438,10 +1438,14 @@
           // 1. Direct media attachments (photos, videos, voice, stickers, GIFs, files)
           if (extracted.mediaItems.length && !isXmaLike) {
             let idx = 0;
+            const seenItemKeys = new Set();
             for (const item of extracted.mediaItems) {
               const playable = item.playableUrl || item.previewUrl || '';
               const preview = item.previewUrl || item.previewUrlFallback || '';
               if (!playable && !preview) continue;
+              const dedupKey = item.fbid || extractFilenameToken(playable) || extractFilenameToken(preview) || playable;
+              if (seenItemKeys.has(dedupKey)) continue;
+              seenItemKeys.add(dedupKey);
               const hintStr = `${item.typename} ${allTypesStr}`;
               const aType =
                 item.attachmentType ||

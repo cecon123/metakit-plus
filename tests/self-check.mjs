@@ -343,4 +343,66 @@ const swSrc = fs.readFileSync(new URL('../src/background/service-worker.js', imp
 assert.ok(swSrc.includes('pruneOldNonUnsentBlobs'), 'SW must prune old non-unsent blobs in storageSaverMode');
 assert.ok(swSrc.includes('force: true'), 'SW must force-fetch media of newly unsent messages in storageSaverMode');
 
+// 21. Comprehensive anti-duplicate suite: E2EE suffix, superseded originalMessageId, unlinked tombstone, & duplicate media attachments
+const baseT = 1796300000000;
+const dupAttMap = new Map([
+  ['7511410559175220058', [{ attachmentFbid: 'a1', category: 'image', blobKey: 'att:a1', playableUrl: 'https://scontent.xx.fbcdn.net/v/1234567890_img_n.jpg?oh=1' }]],
+  ['61595101945268@msgr.7511410559175220058', [{ attachmentFbid: 'a1_item_0', category: 'image', blobKey: '', playableUrl: 'https://scontent.xx.fbcdn.net/v/1234567890_img_n.jpg?oh=2' }]],
+]);
+const dedupAll = deduplicateMessages(
+  [
+    // E2EE optimistic numeric ID + server confirmed @msgr.<same digits> (empty otid!)
+    { messageId: '7511410559175220058', threadKey: 'e2ee_1', senderId: 'u1', transportKey: 'WhatsApp', isOutgoing: true, isUnsent: 0, text: 'hello e2ee', timestampMs: baseT },
+    { messageId: '61595101945268@msgr.7511410559175220058', threadKey: 'e2ee_1', senderId: 'u1', transportKey: 'WhatsApp', isOutgoing: true, isUnsent: 0, text: 'hello e2ee', timestampMs: baseT + 300 },
+    // Superseded originalMessageId re-inserted by stale scan
+    { messageId: 'old_orig_1', threadKey: 'e2ee_1', senderId: 'u2', isUnsent: 0, text: 'bi thu hoi', timestampMs: baseT + 10000 },
+    { messageId: 'new_unsent_1', originalMessageId: 'old_orig_1', threadKey: 'e2ee_1', senderId: 'u2', isUnsent: 1, text: 'bi thu hoi', timestampMs: baseT + 10000 },
+    // Unlinked E2EE tombstone right beside its alive original (within 2.5s)
+    { messageId: 'alive_fast_1', threadKey: 'e2ee_1', senderId: 'u2', isUnsent: 0, text: 'xoa nhanh', timestampMs: baseT + 20000 },
+    { messageId: 'tomb_fast_1', threadKey: 'e2ee_1', senderId: 'u2', isUnsent: 1, text: null, timestampMs: baseT + 20100 },
+    // Legitimate two separate "ok" messages 10s apart must NOT be collapsed!
+    { messageId: 'mid.$ok1', threadKey: 'e2ee_1', senderId: 'u1', isOutgoing: true, isUnsent: 0, text: 'ok', timestampMs: baseT + 40000 },
+    { messageId: 'mid.$ok2', threadKey: 'e2ee_1', senderId: 'u1', isOutgoing: true, isUnsent: 0, text: 'ok', timestampMs: baseT + 50000 },
+  ],
+  dupAttMap
+);
+assert.equal(dedupAll.length, 5, 'Must collapse E2EE suffix, superseded orig, and unlinked tombstone while keeping 2 distinct ok msgs');
+assert.equal(dupAttMap.get('61595101945268@msgr.7511410559175220058')?.length, 1, 'Merged winner must collapse duplicate image attachment into 1');
+assert.equal(dupAttMap.get('61595101945268@msgr.7511410559175220058')[0].blobKey, 'att:a1', 'Merged attachment must keep richer blobKey');
+const mergedFast = dedupAll.find((m) => m.messageId === 'tomb_fast_1');
+assert.equal(mergedFast?.text, 'xoa nhanh', 'Unlinked fast tombstone must inherit original text');
+
+// Duplicate non-XMA image attachments by same CDN token or blobKey
+const dedupImgs = deduplicateAttachments([
+  { attachmentFbid: 'p1', category: 'image', blobKey: 'att:p1', playableUrl: 'https://scontent.xx.fbcdn.net/v/999888777_photo_n.jpg?oh=aaa' },
+  { attachmentFbid: 'p2', category: 'image', blobKey: '', playableUrl: 'https://scontent.xx.fbcdn.net/v/999888777_photo_n.jpg?oh=bbb' },
+]);
+assert.equal(dedupImgs.length, 1, 'Duplicate images sharing same CDN filename token must collapse into 1');
+assert.equal(dedupImgs[0].blobKey, 'att:p1');
+
+// XMA link shim unwrapping (l.facebook.com/l.php?u=...) + field merging (keeps blobKey from one & subtitleText from other)
+const dedupShimXma = deduplicateAttachments([
+  { attachmentFbid: 'x1', category: 'xma', titleText: '', subtitleText: 'github.com', actionUrl: 'https://l.facebook.com/l.php?u=https%3A%2F%2Fgithub.com%2Fcecon123%2Fmetakit-plus%2F&h=AT0xyz' },
+  { attachmentFbid: 'x2', category: 'xma', titleText: 'metakit-plus', subtitleText: '', actionUrl: 'https://github.com/cecon123/metakit-plus', previewBlobKey: 'pb_x2' },
+]);
+assert.equal(dedupShimXma.length, 1, 'XMA shim URL and raw URL must collapse into 1 card');
+assert.equal(dedupShimXma[0].subtitleText, 'github.com', 'Merged XMA must preserve subtitleText');
+assert.equal(dedupShimXma[0].previewBlobKey, 'pb_x2', 'Merged XMA must preserve previewBlobKey');
+
+// Media-only duplicate messages (empty text, same photo CDN token at same timestamp)
+const mediaDupMap = new Map([
+  ['client:img_1', [{ attachmentFbid: 'm1', category: 'image', blobKey: 'att:m1', playableUrl: 'https://scontent.xx.fbcdn.net/v/555444333222_pic_n.jpg?oh=1' }]],
+  ['mid.$img_1', [{ attachmentFbid: 'm2', category: 'image', blobKey: '', playableUrl: 'https://scontent.xx.fbcdn.net/v/555444333222_pic_n.jpg?oh=2' }]],
+]);
+const dedupMediaMsgs = deduplicateMessages(
+  [
+    { messageId: 'client:img_1', threadKey: 'th_m', senderId: 'u1', isOutgoing: true, isUnsent: 0, text: '', hasAttachments: true, timestampMs: baseT },
+    { messageId: 'mid.$img_1', threadKey: 'th_m', senderId: 'u1', isOutgoing: true, isUnsent: 0, text: '', hasAttachments: true, timestampMs: baseT + 400 },
+  ],
+  mediaDupMap
+);
+assert.equal(dedupMediaMsgs.length, 1, 'Media-only optimistic + confirmed twin must collapse into 1');
+assert.equal(dedupMediaMsgs[0].messageId, 'mid.$img_1');
+assert.equal(mediaDupMap.get('mid.$img_1')?.[0]?.blobKey, 'att:m1', 'Confirmed media message must absorb blobKey from dropped twin');
+
 console.log('ALL SELF-CHECKS PASSED ✓');
